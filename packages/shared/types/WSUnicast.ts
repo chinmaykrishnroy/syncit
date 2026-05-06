@@ -1,7 +1,7 @@
 // 1:1 Private WS Responses
 import { z } from "zod";
 import { ScheduledActionSchema } from "./WSBroadcast";
-import { SearchResponseSchema } from "./provider";
+import { SearchResponseSchema, YtSearchResponseSchema } from "./provider";
 
 const NTPResponseMessageSchema = z.object({
   type: z.literal("NTP_RESPONSE"),
@@ -20,9 +20,16 @@ export const MusicSearchResponseSchema = z.object({
 });
 export type MusicSearchResponseType = z.infer<typeof MusicSearchResponseSchema>;
 
+export const YtSearchResponseMessageSchema = z.object({
+  type: z.literal("YT_SEARCH_RESPONSE"),
+  response: YtSearchResponseSchema,
+});
+export type YtSearchResponseMessageType = z.infer<typeof YtSearchResponseMessageSchema>;
+
 export const WSUnicastSchema = z.discriminatedUnion("type", [
   NTPResponseMessageSchema,
   ScheduledActionSchema,
   MusicSearchResponseSchema,
+  YtSearchResponseMessageSchema,
 ]);
 export type WSUnicastType = z.infer<typeof WSUnicastSchema>;

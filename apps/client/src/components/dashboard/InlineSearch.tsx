@@ -5,11 +5,13 @@ import { cn } from "@/lib/utils";
 import { useCanMutate, useGlobalStore } from "@/store/global";
 import { sendWSRequest } from "@/utils/ws";
 import { ClientActionEnum } from "@beatsync/shared";
-import { ArrowDown, Search as SearchIcon, X, ZapIcon } from "lucide-react";
+import { ArrowDown, Search as SearchIcon, X, Youtube, ZapIcon } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import * as React from "react";
 import { useForm } from "react-hook-form";
+import { debounce } from "throttle-debounce";
 import { SearchResults } from "./SearchResults";
+import { YtSearchResults } from "./YtSearchResults";
 
 interface SearchForm {
   query: string;
@@ -23,13 +25,18 @@ export function InlineSearch() {
   const blurTimeoutRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const canMutate = useCanMutate();
   const socket = useGlobalStore((state) => state.socket);
+  const setSearchResults = useGlobalStore((state) => state.setSearchResults);
+  const setYtSearchResults = useGlobalStore((state) => state.setYtSearchResults);
   const setIsSearching = useGlobalStore((state) => state.setIsSearching);
   const setSearchQuery = useGlobalStore((state) => state.setSearchQuery);
   const setSearchOffset = useGlobalStore((state) => state.setSearchOffset);
   const setHasMoreResults = useGlobalStore((state) => state.setHasMoreResults);
   const searchResults = useGlobalStore((state) => state.searchResults);
+  const ytSearchResults = useGlobalStore((state) => state.ytSearchResults);
   const isSearching = useGlobalStore((state) => state.isSearching);
   const activeStreamJobs = useGlobalStore((state) => state.activeStreamJobs);
+  const searchSource = useGlobalStore((state) => state.searchSource);
+  const setSearchSource = useGlobalStore((state) => state.setSearchSource);
   const { register, handleSubmit, setFocus, watch, reset } = useForm<SearchForm>({
     defaultValues: { query: "" },
   });
@@ -82,41 +89,82 @@ export function InlineSearch() {
     return () => document.removeEventListener("keydown", handleKeyDown);
   }, [setFocus, isFocused, canMutate, showResults]);
 
-  // Dismiss search results when input becomes empty
+  const dispatchSearch = React.useCallback(
+    (query: string) => {
+      if (!canMutate) return;
+
+      if (!socket) {
+        console.error("WebSocket not connected");
+        return;
+      }
+
+      const trimmedQuery = query.trim();
+      if (!trimmedQuery) return;
+
+      setSearchOffset(0);
+      setHasMoreResults(false);
+      setIsSearching(true);
+      setSearchQuery(trimmedQuery);
+      setShowResults(true);
+
+      if (searchSource === "youtube") {
+        setSearchResults(null);
+        setYtSearchResults(null);
+        sendWSRequest({
+          ws: socket,
+          request: {
+            type: ClientActionEnum.enum.YT_SEARCH,
+            query: trimmedQuery,
+          },
+        });
+      } else {
+        setSearchResults(null);
+        setYtSearchResults(null);
+        sendWSRequest({
+          ws: socket,
+          request: {
+            type: ClientActionEnum.enum.SEARCH_MUSIC,
+            query: trimmedQuery,
+          },
+        });
+      }
+    },
+    [
+      canMutate,
+      socket,
+      searchSource,
+      setHasMoreResults,
+      setIsSearching,
+      setSearchOffset,
+      setSearchQuery,
+      setSearchResults,
+      setYtSearchResults,
+    ]
+  );
+
+  const debouncedSearch = React.useMemo(() => debounce(350, (query: string) => dispatchSearch(query)), [dispatchSearch]);
+
   React.useEffect(() => {
     if (!watchedQuery || watchedQuery.trim() === "") {
+      debouncedSearch.cancel();
       setShowResults(false);
+      setSearchResults(null);
+      setYtSearchResults(null);
+      setIsSearching(false);
+      setHasMoreResults(false);
+      return;
     }
-  }, [watchedQuery]);
+
+    debouncedSearch(watchedQuery);
+  }, [watchedQuery, debouncedSearch, setHasMoreResults, setIsSearching, setSearchResults, setYtSearchResults]);
+
+  React.useEffect(() => {
+    return () => debouncedSearch.cancel();
+  }, [debouncedSearch]);
 
   const onSubmit = (data: SearchForm) => {
-    if (!canMutate) {
-      return;
-    }
-
-    if (!socket) {
-      console.error("WebSocket not connected");
-      return;
-    }
-
-    if (!data.query || !data.query.trim()) return;
-
-    console.log("Sending search request", data.query);
-
-    // Reset pagination state for new search and set loading state
-    setSearchOffset(0);
-    setHasMoreResults(false);
-    setIsSearching(true);
-    setSearchQuery(data.query);
-    setShowResults(true);
-
-    sendWSRequest({
-      ws: socket,
-      request: {
-        type: ClientActionEnum.enum.SEARCH_MUSIC,
-        query: data.query,
-      },
-    });
+    debouncedSearch.cancel();
+    dispatchSearch(data.query);
   };
 
   const handleTrackSelection = () => {
@@ -161,6 +209,8 @@ export function InlineSearch() {
       clearTimeout(blurTimeoutRef.current);
     }
   };
+
+  const hasSearchState = searchSource === "youtube" ? ytSearchResults : searchResults;
 
   return (
     <div
@@ -297,10 +347,25 @@ export function InlineSearch() {
         </div>
       </form>
 
-      {/* Beta Disclaimer */}
+      {/* Search source */}
       <div className="mt-2 flex items-center gap-1 text-[10px] font-mono text-neutral-500 ml-0.5">
         <ZapIcon className="size-3 text-neutral-400 stroke-1" />
         <span>[EXPERIMENTAL FREE BETA]</span>
+        <button
+          type="button"
+          onClick={() => setSearchSource(searchSource === "youtube" ? "library" : "youtube")}
+          disabled={!canMutate}
+          className={cn(
+            "ml-auto inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+            searchSource === "youtube"
+              ? "border-red-500/40 bg-red-500/15 text-red-300 hover:bg-red-500/25"
+              : "border-neutral-700 bg-neutral-800/80 text-neutral-300 hover:bg-neutral-700/80"
+          )}
+          aria-label="Toggle YouTube search"
+        >
+          <Youtube className="size-3" />
+          {searchSource === "youtube" ? "YouTube" : "Library"}
+        </button>
       </div>
 
       {/* Search Results Dropdown */}
@@ -333,8 +398,12 @@ export function InlineSearch() {
                 isMobile ? "max-h-[70vh]" : "max-h-[60vh]"
               )}
             >
-              {isSearching || searchResults ? (
-                <SearchResults className="p-2" onTrackSelect={handleTrackSelection} />
+              {isSearching || hasSearchState ? (
+                searchSource === "youtube" ? (
+                  <YtSearchResults className="p-2" onTrackSelect={handleTrackSelection} />
+                ) : (
+                  <SearchResults className="p-2" onTrackSelect={handleTrackSelection} />
+                )
               ) : (
                 <div className="p-8 text-center">
                   <h3 className="text-lg font-medium text-white mb-2">Start typing to search</h3>

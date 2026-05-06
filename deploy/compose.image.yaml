@@ -38,6 +38,14 @@ services:
       LOCAL_UPLOAD_DIR: "${LOCAL_UPLOAD_DIR:-/data/uploads}"
       PROVIDER_URL: "${PROVIDER_URL:-}"
 
+      # Optional yt-dlp integration. Set YTDLP_ENABLED=1 to search/download from YouTube.
+      YTDLP_ENABLED: "${YTDLP_ENABLED:-0}"
+      YTDLP_BIN: "${YTDLP_BIN:-yt-dlp}"
+      YTDLP_PREFETCH_ENABLED: "${YTDLP_PREFETCH_ENABLED:-1}"
+      YTDLP_SEARCH_LIMIT: "${YTDLP_SEARCH_LIMIT:-10}"
+      YTDLP_SUGGESTION_TARGET: "${YTDLP_SUGGESTION_TARGET:-10}"
+      YTDLP_MAX_PREFETCH: "${YTDLP_MAX_PREFETCH:-10}"
+
       # Optional R2/S3-compatible storage. Leave empty for local-only hosting.
       S3_BUCKET_NAME: "${S3_BUCKET_NAME:-}"
       S3_PUBLIC_URL: "${S3_PUBLIC_URL:-}"

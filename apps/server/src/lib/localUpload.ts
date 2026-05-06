@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
+import { R2_AUDIO_FILE_NAME_DELIMITER } from "@beatsync/shared";
+import sanitize from "sanitize-filename";
 
 export const LOCAL_UPLOAD_DIR = process.env.LOCAL_UPLOAD_DIR?.trim() ?? "";
 export const HAS_LOCAL_UPLOAD_STORAGE = LOCAL_UPLOAD_DIR.length > 0;
@@ -124,13 +127,37 @@ export async function ensureLocalUploadRoomDir(roomId: string): Promise<string> 
   return roomDir;
 }
 
+export function generateHashedAudioFileName(originalName: string, hashInput: string): string {
+  const extensionRaw = path.extname(originalName).replace(".", "").toLowerCase();
+  const extension = extensionRaw || "mp3";
+  const nameWithoutExt = originalName.replace(/\.[^/.]+$/, "").replace(/[/\\]/g, "-");
+  const hash = createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
+
+  let safeName = sanitize(nameWithoutExt, { replacement: "-" });
+  if (safeName.length > 180) safeName = safeName.slice(0, 180);
+  if (!safeName) safeName = "audio";
+
+  return `${safeName}${R2_AUDIO_FILE_NAME_DELIMITER}yt-${hash}.${extension}`;
+}
+
 export function getLocalUploadContentType(fileName: string): string {
   return AUDIO_CONTENT_TYPES[path.extname(fileName).toLowerCase()] ?? "application/octet-stream";
 }
 
+export async function saveLocalFile(
+  bytes: Uint8Array | ArrayBuffer,
+  roomId: string,
+  fileName: string
+): Promise<string> {
+  await ensureLocalUploadRoomDir(roomId);
+  const filePath = getLocalUploadFilePath(roomId, fileName);
+  await Bun.write(filePath, bytes);
+  return createLocalUploadUrls(roomId, fileName).publicUrl;
+}
+
 export async function deleteLocalUploadByPublicUrl(urlOrPath: string, roomId: string): Promise<void> {
   const parts = parseLocalUploadPublicUrl(urlOrPath);
-  if (!parts || parts.roomId !== roomId) {
+  if (parts?.roomId !== roomId) {
     throw new Error(`Not a local upload for room ${roomId}: ${urlOrPath}`);
   }
 

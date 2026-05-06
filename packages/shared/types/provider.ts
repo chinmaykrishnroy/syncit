@@ -66,6 +66,16 @@ export const TrackSchema = z.object({
 });
 export type TrackType = z.infer<typeof TrackSchema>;
 
+export const YtTrackSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  channel: z.string(),
+  duration: z.number().default(0),
+  thumbnail: z.string().default(""),
+  url: z.string(),
+});
+export type YtTrackType = z.infer<typeof YtTrackSchema>;
+
 export const RawSearchResponseSchema = z.object({
   data: z.object({
     tracks: z.object({
@@ -92,6 +102,25 @@ export const SearchResponseSchema = z.discriminatedUnion("type", [
   SearchErrorResponseSchema,
 ]);
 export type SearchResponseType = z.infer<typeof SearchResponseSchema>;
+
+const YtSearchSuccessResponseSchema = z.object({
+  type: z.literal("success"),
+  response: z.object({
+    query: z.string(),
+    tracks: z.array(YtTrackSchema),
+  }),
+});
+
+const YtSearchErrorResponseSchema = z.object({
+  type: z.literal("error"),
+  message: z.string(),
+});
+
+export const YtSearchResponseSchema = z.discriminatedUnion("type", [
+  YtSearchSuccessResponseSchema,
+  YtSearchErrorResponseSchema,
+]);
+export type YtSearchResponseType = z.infer<typeof YtSearchResponseSchema>;
 
 export const StreamResponseSchema = z.object({
   success: z.boolean(),

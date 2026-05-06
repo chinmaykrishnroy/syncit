@@ -32,6 +32,8 @@ import {
   SearchResponseType,
   SetAudioSourcesType,
   SpatialConfigType,
+  YtSearchResponseType,
+  YtTrackType,
   epochNow,
 } from "@beatsync/shared";
 import { Mutex } from "async-mutex";
@@ -52,6 +54,7 @@ interface AudioPlayerState {
 }
 
 type VolumeControlScope = "local" | "global";
+type SearchSource = "library" | "youtube";
 
 interface PreScheduledNext {
   sourceNode: AudioBufferSourceNode;
@@ -158,6 +161,8 @@ interface GlobalStateValues {
   searchQuery: string;
   searchOffset: number;
   hasMoreResults: boolean;
+  searchSource: SearchSource;
+  ytSearchResults: YtSearchResponseType | null;
 
   // Stream job tracking
   activeStreamJobs: number;
@@ -232,8 +237,11 @@ interface GlobalState extends GlobalStateValues {
   setSearchQuery: (query: string) => void;
   setSearchOffset: (offset: number) => void;
   setHasMoreResults: (hasMore: boolean) => void;
+  setSearchSource: (source: SearchSource) => void;
+  setYtSearchResults: (results: YtSearchResponseType | null) => void;
   clearSearchResults: () => void;
   loadMoreSearchResults: () => void;
+  ytStreamTrack: (track: YtTrackType) => void;
 
   // Stream job methods
   setActiveStreamJobs: (count: number) => void;
@@ -314,6 +322,8 @@ const initialState: GlobalStateValues = {
   searchQuery: "",
   searchOffset: 0,
   hasMoreResults: false,
+  searchSource: "library",
+  ytSearchResults: null,
 
   // Stream job tracking
   activeStreamJobs: 0,
@@ -1789,9 +1799,20 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
     setSearchQuery: (query) => set({ searchQuery: query }),
     setSearchOffset: (offset) => set({ searchOffset: offset }),
     setHasMoreResults: (hasMore) => set({ hasMoreResults: hasMore }),
+    setSearchSource: (source) =>
+      set({
+        searchSource: source,
+        searchResults: null,
+        ytSearchResults: null,
+        isSearching: false,
+        isLoadingMoreResults: false,
+        hasMoreResults: false,
+      }),
+    setYtSearchResults: (results) => set({ ytSearchResults: results }),
     clearSearchResults: () =>
       set({
         searchResults: null,
+        ytSearchResults: null,
         isSearching: false,
         isLoadingMoreResults: false,
         searchQuery: "",
@@ -1824,6 +1845,18 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
           type: ClientActionEnum.enum.SEARCH_MUSIC,
           query: searchQuery,
           offset: nextOffset,
+        },
+      });
+    },
+    ytStreamTrack: (track) => {
+      const state = get();
+      const { socket } = getSocket(state);
+
+      sendWSRequest({
+        ws: socket,
+        request: {
+          type: ClientActionEnum.enum.YT_STREAM,
+          track,
         },
       });
     },

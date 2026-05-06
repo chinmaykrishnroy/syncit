@@ -32,8 +32,22 @@ RUN bun run build --filter=client
 FROM oven/bun:1-slim AS server
 WORKDIR /app
 
+ARG TARGETARCH
 ENV NODE_ENV=production
 ENV PORT=8080
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg \
+  && case "${TARGETARCH}" in \
+    arm64) YTDLP_ASSET="yt-dlp_linux_aarch64" ;; \
+    amd64|"") YTDLP_ASSET="yt-dlp_linux" ;; \
+    *) YTDLP_ASSET="yt-dlp" ;; \
+  esac \
+  && curl -fsSL "https://github.com/yt-dlp/yt-dlp/releases/latest/download/${YTDLP_ASSET}" -o /usr/local/bin/yt-dlp \
+  && chmod a+rx /usr/local/bin/yt-dlp \
+  && /usr/local/bin/yt-dlp --version \
+  && apt-get purge -y --auto-remove curl \
+  && rm -rf /var/lib/apt/lists/*
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=server-build /app/apps/server/package.json ./apps/server/package.json

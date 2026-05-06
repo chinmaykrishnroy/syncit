@@ -236,6 +236,15 @@ export const WebSocketManager = ({ roomId, username }: WebSocketManagerProps) =>
         } else {
           setHasMoreResults(false);
         }
+      } else if (response.type === "YT_SEARCH_RESPONSE") {
+        console.log("Received YouTube search response:", response);
+        const { setYtSearchResults, setIsSearching, setIsLoadingMoreResults, setHasMoreResults } =
+          useGlobalStore.getState();
+
+        setYtSearchResults(response.response);
+        setIsSearching(false);
+        setIsLoadingMoreResults(false);
+        setHasMoreResults(false);
       } else if (response.type === "STREAM_JOB_UPDATE") {
         console.log("Received stream job update:", response.activeJobCount);
         setActiveStreamJobs(response.activeJobCount);

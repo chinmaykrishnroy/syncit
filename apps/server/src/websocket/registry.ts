@@ -8,6 +8,8 @@ import { handleSendIp } from "@/websocket/handlers/handleSendIp";
 import { handleSetAdmin } from "@/websocket/handlers/handleSetAdmin";
 import { handleSetPlaybackControls } from "@/websocket/handlers/handleSetPlaybackControls";
 import { handleStreamMusic } from "@/websocket/handlers/handleStreamMusic";
+import { handleYtSearch } from "@/websocket/handlers/handleYtSearch";
+import { handleYtStream } from "@/websocket/handlers/handleYtStream";
 import { handleMoveClient } from "@/websocket/handlers/moveClient";
 import { handleNTPRequest } from "@/websocket/handlers/ntpRequest";
 import { handlePause } from "@/websocket/handlers/pause";
@@ -105,6 +107,16 @@ export const WS_REGISTRY: WebsocketRegistry = {
   [ClientActionEnum.enum.STREAM_MUSIC]: {
     handle: handleStreamMusic,
     description: "Stream music",
+  },
+
+  [ClientActionEnum.enum.YT_SEARCH]: {
+    handle: handleYtSearch,
+    description: "Search YouTube through yt-dlp",
+  },
+
+  [ClientActionEnum.enum.YT_STREAM]: {
+    handle: handleYtStream,
+    description: "Download YouTube audio through yt-dlp",
   },
 
   [ClientActionEnum.enum.SET_GLOBAL_VOLUME]: {

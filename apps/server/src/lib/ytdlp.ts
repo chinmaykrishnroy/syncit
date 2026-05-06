@@ -1,0 +1,263 @@
+import { spawn } from "node:child_process";
+import { readdir } from "node:fs/promises";
+import path from "node:path";
+import type { YtTrackType } from "@beatsync/shared";
+
+const YTDLP_BIN_ENV = process.env.YTDLP_BIN?.trim();
+const YTDLP_BIN = YTDLP_BIN_ENV && YTDLP_BIN_ENV.length > 0 ? YTDLP_BIN_ENV : "yt-dlp";
+const YTDLP_SEARCH_TIMEOUT_MS = readNumberEnv("YTDLP_SEARCH_TIMEOUT_MS", 20_000, 5_000, 120_000);
+const YTDLP_DOWNLOAD_TIMEOUT_MS = readNumberEnv("YTDLP_DOWNLOAD_TIMEOUT_MS", 180_000, 30_000, 900_000);
+
+export const IS_YTDLP_ENABLED = readBooleanEnv("YTDLP_ENABLED", false);
+export const IS_YTDLP_PREFETCH_ENABLED = readBooleanEnv("YTDLP_PREFETCH_ENABLED", true);
+export const YTDLP_SEARCH_LIMIT = readNumberEnv("YTDLP_SEARCH_LIMIT", 10, 1, 25);
+export const YTDLP_SUGGESTION_TARGET = readNumberEnv("YTDLP_SUGGESTION_TARGET", 10, 0, 25);
+export const YTDLP_MAX_PREFETCH = readNumberEnv("YTDLP_MAX_PREFETCH", 10, 0, 25);
+
+export interface YtDlpDownloadResult {
+  filePath: string;
+  title: string;
+  channel: string;
+  duration: number;
+}
+
+function readBooleanEnv(name: string, fallback: boolean): boolean {
+  const value = process.env[name]?.trim().toLowerCase();
+  if (!value) return fallback;
+  return ["1", "true", "yes", "on"].includes(value);
+}
+
+function readNumberEnv(name: string, fallback: number, min: number, max: number): number {
+  const parsed = Number(process.env[name]);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(parsed)));
+}
+
+async function runYtDlp(args: string[], timeoutMs: number): Promise<{ stdout: string; stderr: string }> {
+  return await new Promise((resolve, reject) => {
+    const proc = spawn(YTDLP_BIN, args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      proc.kill("SIGKILL");
+      reject(new Error(`yt-dlp timed out after ${timeoutMs}ms`));
+    }, timeoutMs);
+
+    proc.stdout.on("data", (data: Buffer) => {
+      stdout += data.toString();
+    });
+
+    proc.stderr.on("data", (data: Buffer) => {
+      stderr += data.toString();
+    });
+
+    proc.on("error", (error) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      reject(new Error(`yt-dlp is not available: ${error.message}`));
+    });
+
+    proc.on("close", (code) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+
+      if (code !== 0) {
+        reject(new Error(`yt-dlp exited with code ${code}: ${stderr.trim()}`));
+        return;
+      }
+
+      resolve({ stdout, stderr });
+    });
+  });
+}
+
+function parseJsonLines(stdout: string): Record<string, unknown>[] {
+  const parsed: Record<string, unknown>[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed.startsWith("{")) continue;
+
+    try {
+      const value: unknown = JSON.parse(trimmed);
+      if (isRecord(value)) parsed.push(value);
+    } catch {
+      // yt-dlp can mix progress/plain output in rare cases; skip non-JSON lines.
+    }
+  }
+  return parsed;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function asNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+function getBestThumbnail(data: Record<string, unknown>): string {
+  const direct = asString(data.thumbnail);
+  if (direct) return direct;
+
+  if (!Array.isArray(data.thumbnails)) return "";
+
+  const thumbnails = data.thumbnails
+    .filter((thumb): thumb is { url: string; height?: number } => {
+      return !!thumb && typeof thumb === "object" && typeof (thumb as { url?: unknown }).url === "string";
+    })
+    .sort((a, b) => (a.height ?? 0) - (b.height ?? 0));
+
+  return thumbnails.length > 0 ? thumbnails[thumbnails.length - 1].url : "";
+}
+
+function normalizeVideoUrl(data: Record<string, unknown>): string {
+  const webpageUrl = asString(data.webpage_url);
+  if (webpageUrl) return webpageUrl;
+
+  const url = asString(data.url);
+  if (url.startsWith("http://") || url.startsWith("https://")) return url;
+
+  const id = asString(data.id) || url;
+  return id ? `https://www.youtube.com/watch?v=${encodeURIComponent(id)}` : "";
+}
+
+function toYtTrack(data: Record<string, unknown>): YtTrackType | null {
+  const id = asString(data.id) || asString(data.url);
+  const url = normalizeVideoUrl(data);
+  const title = asString(data.title) || "Unknown title";
+
+  if (!id || !url) return null;
+
+  return {
+    id,
+    title,
+    channel: asString(data.channel) || asString(data.uploader) || "YouTube",
+    duration: asNumber(data.duration),
+    thumbnail: getBestThumbnail(data),
+    url,
+  };
+}
+
+function uniqueTracks(tracks: YtTrackType[]): YtTrackType[] {
+  const seen = new Set<string>();
+  const unique: YtTrackType[] = [];
+
+  for (const track of tracks) {
+    const key = track.id || track.url;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(track);
+  }
+
+  return unique;
+}
+
+export async function isYtDlpAvailable(): Promise<boolean> {
+  try {
+    await runYtDlp(["--version"], 5_000);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function ytDlpSearch(query: string, limit = YTDLP_SEARCH_LIMIT): Promise<YtTrackType[]> {
+  const { stdout } = await runYtDlp(
+    [`ytsearch${limit}:${query}`, "--dump-json", "--flat-playlist", "--no-warnings", "--quiet"],
+    YTDLP_SEARCH_TIMEOUT_MS
+  );
+
+  return uniqueTracks(parseJsonLines(stdout).map(toYtTrack).filter((track): track is YtTrackType => !!track)).slice(
+    0,
+    limit
+  );
+}
+
+export async function ytDlpSuggestions(seed: YtTrackType, limit = YTDLP_SUGGESTION_TARGET): Promise<YtTrackType[]> {
+  if (limit <= 0) return [];
+
+  const queries = [
+    `${seed.channel} ${seed.title}`,
+    seed.channel && seed.channel !== "YouTube" ? `${seed.channel} songs` : "",
+    seed.title,
+  ].filter(Boolean);
+
+  const tracks: YtTrackType[] = [];
+  const exclude = new Set([seed.id, seed.url]);
+
+  for (const query of queries) {
+    const results = await ytDlpSearch(query, Math.min(25, limit + 5));
+    for (const result of results) {
+      if (exclude.has(result.id) || exclude.has(result.url)) continue;
+      tracks.push(result);
+    }
+    if (uniqueTracks(tracks).length >= limit) break;
+  }
+
+  return uniqueTracks(tracks).slice(0, limit);
+}
+
+async function findDownloadedAudioFile(outputDir: string, expectedPath: string): Promise<string> {
+  const candidates = [
+    expectedPath.replace(/\.[^.]+$/, ".mp3"),
+    expectedPath,
+    path.join(outputDir, path.basename(expectedPath).replace(/\.[^.]+$/, ".mp3")),
+  ];
+
+  for (const candidate of candidates) {
+    if (candidate && (await Bun.file(candidate).exists())) return candidate;
+  }
+
+  const files = await readdir(outputDir);
+  const audioFile = files.find((file) => [".flac", ".m4a", ".mp3", ".ogg", ".wav", ".webm"].includes(path.extname(file)));
+  if (audioFile) return path.join(outputDir, audioFile);
+
+  throw new Error("yt-dlp completed without producing an audio file");
+}
+
+export async function ytDlpDownload(videoUrl: string, outputDir: string): Promise<YtDlpDownloadResult> {
+  const outputTemplate = path.join(outputDir, "%(title).180B-%(id)s.%(ext)s");
+  const { stdout } = await runYtDlp(
+    [
+      videoUrl,
+      "--extract-audio",
+      "--audio-format",
+      "mp3",
+      "--audio-quality",
+      "0",
+      "--output",
+      outputTemplate,
+      "--no-playlist",
+      "--no-warnings",
+      "--print-json",
+      "--quiet",
+    ],
+    YTDLP_DOWNLOAD_TIMEOUT_MS
+  );
+
+  const jsonLines = parseJsonLines(stdout);
+  const json = jsonLines.length > 0 ? jsonLines[jsonLines.length - 1] : undefined;
+  const expectedPath = asString(json?._filename) || asString(json?.filename) || path.join(outputDir, "audio.mp3");
+  const filePath = await findDownloadedAudioFile(outputDir, expectedPath);
+
+  return {
+    filePath,
+    title: asString(json?.title) || "YouTube audio",
+    channel: asString(json?.channel) || asString(json?.uploader) || "YouTube",
+    duration: asNumber(json?.duration),
+  };
+}
