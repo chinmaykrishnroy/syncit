@@ -1,4 +1,4 @@
-import { IS_DEMO_MODE } from "@/demo";
+import { getLocalAudioSources, HAS_LOCAL_AUDIO_LIBRARY } from "@/demo";
 import { listObjectsWithPrefix } from "@/lib/r2";
 import { sendBroadcast } from "@/utils/responses";
 import { requireCanMutate } from "@/websocket/middlewares";
@@ -9,22 +9,24 @@ export const handleLoadDefaultTracks: HandlerFunction<ExtractWSRequestFrom["LOAD
   ws,
   server,
 }) => {
-  if (IS_DEMO_MODE) return;
   const { room } = requireCanMutate(ws);
 
-  // List default objects from R2 and map to public URLs
-  const objects = await listObjectsWithPrefix("default/");
-  if (!objects || objects.length === 0) {
-    return;
+  let defaultSources = getLocalAudioSources();
+
+  if (!HAS_LOCAL_AUDIO_LIBRARY) {
+    // List default objects from R2 and map to public URLs
+    const objects = await listObjectsWithPrefix("default/");
+    defaultSources =
+      objects?.filter((obj) => !!obj.Key).map((obj) => ({ url: `${process.env.S3_PUBLIC_URL}/${obj.Key}` })) ?? [];
   }
 
-  const urls = objects.filter((obj) => !!obj.Key).map((obj) => ({ url: `${process.env.S3_PUBLIC_URL}/${obj.Key}` }));
+  if (defaultSources.length === 0) return;
 
   // Existing room sources and simple URL set for dedupe
   const existingUrlSet = new Set(room.getAudioSources().map((s) => s.url));
 
   // Filter out any defaults already present in the room
-  const toAdd = urls.filter((u) => !existingUrlSet.has(u.url));
+  const toAdd = defaultSources.filter((u) => !existingUrlSet.has(u.url));
 
   if (toAdd.length === 0) {
     console.log(`[${ws.data.roomId}] No new default tracks to add (all already present).`);

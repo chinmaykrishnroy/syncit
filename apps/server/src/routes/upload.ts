@@ -1,5 +1,13 @@
 import type { UploadCompleteResponseType, UploadUrlResponseType } from "@beatsync/shared";
 import { GetUploadUrlSchema, UploadCompleteSchema } from "@beatsync/shared";
+import {
+  createLocalUploadUrls,
+  ensureLocalUploadRoomDir,
+  getLocalUploadContentType,
+  getLocalUploadFilePath,
+  HAS_LOCAL_UPLOAD_STORAGE,
+  parseLocalUploadPath,
+} from "@/lib/localUpload";
 import type { BunServer } from "@/utils/websocket";
 import {
   createKey,
@@ -9,20 +17,13 @@ import {
   validateR2Config,
 } from "@/lib/r2";
 import { globalManager } from "@/managers";
-import { errorResponse, jsonResponse, sendBroadcast } from "@/utils/responses";
+import { corsHeaders, errorResponse, jsonResponse, sendBroadcast } from "@/utils/responses";
 
 // New endpoint to get presigned upload URL
 export const handleGetPresignedURL = async (req: Request) => {
   try {
     if (req.method !== "POST") {
       return errorResponse("Method not allowed", 405);
-    }
-
-    // Validate R2 configuration first
-    const r2Validation = validateR2Config();
-    if (!r2Validation.isValid) {
-      console.error("R2 configuration errors:", r2Validation.errors);
-      return errorResponse("R2 configuration not complete", 500);
     }
 
     const body: unknown = await req.json();
@@ -42,6 +43,20 @@ export const handleGetPresignedURL = async (req: Request) => {
 
     // Generate unique filename
     const uniqueFileName = generateAudioFileName(fileName);
+
+    if (HAS_LOCAL_UPLOAD_STORAGE) {
+      const response: UploadUrlResponseType = createLocalUploadUrls(roomId, uniqueFileName);
+      console.log(`Generated local upload URL for room ${roomId}: ${response.publicUrl}`);
+      return jsonResponse(response);
+    }
+
+    // Validate R2 configuration when local upload storage is not configured.
+    const r2Validation = validateR2Config();
+    if (!r2Validation.isValid) {
+      console.error("R2 configuration errors:", r2Validation.errors);
+      return errorResponse("R2 configuration not complete", 500);
+    }
+
     const r2Key = createKey(roomId, uniqueFileName);
 
     // Generate presigned URL for upload
@@ -59,6 +74,81 @@ export const handleGetPresignedURL = async (req: Request) => {
   } catch (error) {
     console.error("Error generating upload URL:", error);
     return errorResponse("Failed to generate upload URL", 500);
+  }
+};
+
+export const handleLocalUpload = async (req: Request, pathname: string) => {
+  try {
+    if (!HAS_LOCAL_UPLOAD_STORAGE) {
+      return errorResponse("Local upload storage not configured", 500);
+    }
+
+    if (req.method !== "PUT") {
+      return errorResponse("Method not allowed", 405);
+    }
+
+    const upload = parseLocalUploadPath(pathname, "/upload/local/");
+    if (!upload) {
+      return errorResponse("Invalid upload path", 400);
+    }
+
+    const room = globalManager.getRoom(upload.roomId);
+    if (!room) {
+      return errorResponse("Room not found. The room may have been closed during upload.", 404);
+    }
+
+    const contentType = req.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("audio/") && contentType !== "video/webm") {
+      return errorResponse("Content type must be an audio mime type or video/webm", 400);
+    }
+
+    await ensureLocalUploadRoomDir(upload.roomId);
+    const filePath = getLocalUploadFilePath(upload.roomId, upload.fileName);
+    await Bun.write(filePath, await req.arrayBuffer());
+
+    return new Response(null, { status: 204, headers: corsHeaders });
+  } catch (error) {
+    console.error("Error storing local upload:", error);
+    return errorResponse("Failed to store local upload", 500);
+  }
+};
+
+export const handleServeLocalUpload = async (req: Request, pathname: string) => {
+  try {
+    if (!HAS_LOCAL_UPLOAD_STORAGE) {
+      return errorResponse("Local upload storage not configured", 500);
+    }
+
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      return errorResponse("Method not allowed", 405);
+    }
+
+    const upload = parseLocalUploadPath(pathname, "/uploads/");
+    if (!upload) {
+      return errorResponse("Invalid upload path", 400);
+    }
+
+    const filePath = getLocalUploadFilePath(upload.roomId, upload.fileName);
+    const file = Bun.file(filePath);
+
+    if (!(await file.exists())) {
+      return errorResponse("Audio file not found", 404);
+    }
+
+    const headers = {
+      ...corsHeaders,
+      "Cache-Control": "private, max-age=3600",
+      "Content-Type": file.type || getLocalUploadContentType(upload.fileName),
+    };
+
+    if (req.method === "HEAD") {
+      return new Response(null, { headers });
+    }
+
+    return new Response(file, { headers });
+  } catch (error) {
+    console.error("Error serving local upload:", error);
+    return errorResponse("Failed to serve local upload", 500);
   }
 };
 

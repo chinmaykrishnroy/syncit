@@ -21,6 +21,10 @@ export class MusicProviderManager {
     return this.providerUrl;
   }
 
+  isConfigured(): boolean {
+    return !!this.providerUrl;
+  }
+
   async search(query: string, offset = 0): Promise<z.infer<typeof RawSearchResponseSchema>> {
     try {
       const { q, offset: validOffset } = SearchParamsSchema.parse({

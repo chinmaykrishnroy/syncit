@@ -6,13 +6,16 @@ import type { HandlerFunction } from "@/websocket/types";
 export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, message, server }) => {
   const { room } = requireCanMutate(ws);
 
-  if (IS_DEMO_MODE) {
-    // Skip audio loading coordination — audio is pre-cached on clients.
-    // Broadcast play immediately to avoid 3s timeout dead air on stage.
+  if (message.isAutoplay) {
+    // Autoplay: next track is already preloaded on all clients (via preloadNextAudioSource).
+    // Skip audio loading coordination to eliminate the 1-2s gap between songs.
+    console.log(`[Autoplay] Skipping audio load coordination for ${message.audioSource}`);
     room.executeImmediatePlay(message, server);
+  } else if (IS_DEMO_MODE) {
+    // Demo audio is lazy-loaded, so coordinate the selected track before playback.
+    room.initiateAudioSourceLoad(message, ws.data.clientId, server, { assumeInitiatorLoaded: false });
   } else {
-    // Initiate audio loading for all clients
-    // The play will be executed after all clients load or timeout
+    // Initiate audio loading for all clients. The play executes after all clients load or timeout.
     room.initiateAudioSourceLoad(message, ws.data.clientId, server);
   }
 };

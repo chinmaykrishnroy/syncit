@@ -1,19 +1,21 @@
-import { AUDIO_FILE_CACHE } from "@/demo";
+import { resolveLocalAudioFilePath } from "@/demo";
 import { corsHeaders, errorResponse } from "@/utils/responses";
 
 export function handleServeAudio(pathname: string): Response {
   const filename = decodeURIComponent(pathname.slice("/audio/".length));
 
-  const cached = AUDIO_FILE_CACHE.get(filename);
-  if (!cached) {
+  const filePath = resolveLocalAudioFilePath(filename);
+  if (!filePath) {
     return errorResponse("File not found", 404);
   }
 
-  return new Response(cached.bytes.buffer as ArrayBuffer, {
+  const file = Bun.file(filePath);
+
+  return new Response(file, {
     headers: {
       ...corsHeaders,
-      "Content-Type": cached.type,
-      "Content-Length": cached.bytes.byteLength.toString(),
+      "Content-Type": file.type || "application/octet-stream",
+      "Content-Length": file.size.toString(),
       "Cache-Control": "public, max-age=3600, immutable",
     },
   });

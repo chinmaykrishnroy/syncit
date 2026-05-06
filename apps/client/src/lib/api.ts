@@ -18,7 +18,8 @@ const baseAxios = axios.create({
 
 export const uploadAudioFile = async (data: { file: File; roomId: string }) => {
   try {
-    // Step 1: Get presigned upload URL from server
+    // Step 1: Get an upload URL from the server. This may be an R2 presigned URL
+    // or a same-origin local upload endpoint for self-hosted deployments.
     const uploadUrlRequest: GetUploadUrlType = {
       roomId: data.roomId,
       fileName: data.file.name,
@@ -32,7 +33,7 @@ export const uploadAudioFile = async (data: { file: File; roomId: string }) => {
 
     const { uploadUrl, publicUrl } = presignedURLResponse.data;
 
-    // Step 2: Upload directly to R2 using presigned URL
+    // Step 2: Upload directly to the returned destination.
     const uploadResponse = await fetch(uploadUrl, {
       method: "PUT",
       body: data.file,
@@ -68,7 +69,7 @@ export const uploadAudioFile = async (data: { file: File; roomId: string }) => {
 
 export const fetchAudio = async (url: string) => {
   try {
-    // Direct fetch from R2 public URL - zero server bandwidth
+    // Direct fetch from the source URL. In self-hosted mode this may be a same-origin local file.
     const response = await fetch(url);
 
     if (!response.ok) {

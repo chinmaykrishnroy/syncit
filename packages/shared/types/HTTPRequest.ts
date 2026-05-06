@@ -23,18 +23,18 @@ export const GetUploadUrlSchema = z.object({
 });
 export type GetUploadUrlType = z.infer<typeof GetUploadUrlSchema>;
 
-// R2 Upload URL Response - simplified to only essential fields
+// Upload URL Response - R2/S3 deployments return absolute URLs, local deployments return same-origin paths.
 export const UploadUrlResponseSchema = z.object({
-  uploadUrl: z.string().url(),
-  publicUrl: z.string().url(),
+  uploadUrl: z.string().min(1),
+  publicUrl: z.string().min(1),
 });
 export type UploadUrlResponseType = z.infer<typeof UploadUrlResponseSchema>;
 
-// Upload Complete Request - simplified to only essential fields
+// Upload Complete Request - publicUrl may be absolute or a same-origin path.
 export const UploadCompleteSchema = z.object({
   roomId: z.string(),
   originalName: z.string(),
-  publicUrl: z.string().url(),
+  publicUrl: z.string().min(1),
 });
 export type UploadCompleteType = z.infer<typeof UploadCompleteSchema>;
 

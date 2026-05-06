@@ -26,7 +26,7 @@ mockR2();
 void mock.module("@/demo", () => ({
   IS_DEMO_MODE: true,
   AUDIO_FILENAMES: ["demo-track.mp3"],
-  AUDIO_FILE_CACHE: new Map([["demo-track.mp3", new Uint8Array(0)]]),
+  getDemoAudioSources: () => [{ url: "/audio/demo-track.mp3" }],
   isValidAdminSecret: () => true,
 }));
 

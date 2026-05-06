@@ -1,10 +1,10 @@
-import { IS_DEMO_MODE } from "@/demo";
+import { getLocalAudioSources, HAS_LOCAL_AUDIO_LIBRARY } from "@/demo";
 import { listObjectsWithPrefix } from "@/lib/r2";
 import { errorResponse, jsonResponse } from "@/utils/responses";
 import type { GetDefaultAudioType } from "@beatsync/shared";
 
 export async function handleGetDefaultAudio(_req: Request) {
-  if (IS_DEMO_MODE) return jsonResponse([]);
+  if (HAS_LOCAL_AUDIO_LIBRARY) return jsonResponse(getLocalAudioSources());
 
   try {
     // List all objects with "default/" prefix

@@ -1,30 +1,66 @@
-# Stage 1: Dependencies - install production deps
 FROM oven/bun:1 AS deps
 WORKDIR /app
 
-# Copy workspace configuration
-COPY package.json ./
-
-# Copy package files maintaining workspace structure
-COPY apps/server/package.json ./apps/server/package.json  
+COPY package.json bun.lock turbo.json tsconfig.json ./
+COPY apps/client/package.json ./apps/client/package.json
+COPY apps/server/package.json ./apps/server/package.json
 COPY packages/shared/package.json ./packages/shared/package.json
-RUN bun install --production
 
-# Stage 2: Runner - final production image
-FROM oven/bun:1-slim AS runner
+RUN bun install --frozen-lockfile --ignore-scripts
+
+FROM deps AS server-build
 WORKDIR /app
 
+COPY . .
 
-# Copy installed dependencies
-COPY --from=deps /app /app
+RUN bun run build --filter=server
 
-# Copy source code to proper locations
-COPY apps/server/src ./apps/server/src
-COPY packages/shared ./packages/shared
+FROM deps AS client-build
+WORKDIR /app
 
-# Set working directory to server app
+COPY . .
+
+ARG NEXT_PUBLIC_DEMO_MODE=0
+ARG NEXT_PUBLIC_API_URL=
+ARG NEXT_PUBLIC_WS_URL=
+ENV NEXT_PUBLIC_DEMO_MODE=$NEXT_PUBLIC_DEMO_MODE
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL
+
+RUN bun run build --filter=client
+
+FROM oven/bun:1-slim AS server
+WORKDIR /app
+
+ENV NODE_ENV=production
+ENV PORT=8080
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=server-build /app/apps/server/package.json ./apps/server/package.json
+COPY --from=server-build /app/apps/server/dist ./apps/server/dist
+COPY --from=server-build /app/packages/shared ./packages/shared
+COPY --from=server-build /app/package.json ./package.json
+
 WORKDIR /app/apps/server
 
 EXPOSE 8080
+CMD ["bun", "run", "dist/index.js"]
+
+FROM oven/bun:1-slim AS client
+WORKDIR /app
+
 ENV NODE_ENV=production
-CMD ["bun", "start"]
+ENV HOSTNAME=0.0.0.0
+ENV PORT=3000
+
+COPY --from=deps /app/node_modules ./node_modules
+COPY --from=client-build /app/apps/client/package.json ./apps/client/package.json
+COPY --from=client-build /app/apps/client/.next ./apps/client/.next
+COPY --from=client-build /app/apps/client/public ./apps/client/public
+COPY --from=client-build /app/apps/client/next.config.ts ./apps/client/next.config.ts
+COPY --from=client-build /app/package.json ./package.json
+
+WORKDIR /app/apps/client
+
+EXPOSE 3000
+CMD ["bun", "run", "start"]

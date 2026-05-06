@@ -1,4 +1,4 @@
-import { AUDIO_FILENAMES, IS_DEMO_MODE } from "@/demo";
+import { getDemoAudioSources, IS_DEMO_MODE } from "@/demo";
 import { RoomManager } from "@/managers/RoomManager";
 import type { DiscoverRoomsType } from "@beatsync/shared";
 
@@ -31,8 +31,8 @@ export class GlobalManager {
     if (!room) {
       room = new RoomManager(roomId, () => this.markActiveUserCountDirty());
       if (IS_DEMO_MODE) {
-        for (const filename of AUDIO_FILENAMES) {
-          room.addAudioSource({ url: `/audio/${encodeURIComponent(filename)}` });
+        for (const source of getDemoAudioSources()) {
+          room.addAudioSource(source);
         }
       }
       this.rooms.set(roomId, room);

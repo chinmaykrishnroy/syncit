@@ -43,7 +43,8 @@ const DemoTrackSelector = () => {
   if (audioSources.length <= 1) return null;
 
   return (
-    <div className="flex flex-wrap gap-2 justify-center">
+    <div className="max-h-32 md:max-h-40 overflow-y-auto overscroll-contain px-1">
+      <div className="flex flex-wrap gap-2 justify-center">
       {audioSources.map((source) => {
         const isSelected = source.source.url === selectedAudioUrl;
         return (
@@ -66,6 +67,7 @@ const DemoTrackSelector = () => {
           </button>
         );
       })}
+      </div>
     </div>
   );
 };
@@ -82,9 +84,11 @@ export const DemoDashboard = ({ roomId }: DemoDashboardProps) => {
   const demoAudioReadyCount = useGlobalStore((state) => state.demoAudioReadyCount);
   const isAdmin = useGlobalStore((state) => state.currentUser?.isAdmin ?? false);
   const isPlaying = useGlobalStore((state) => state.isPlaying);
-  const isAudioLoaded = useGlobalStore(
-    (state) => state.audioSources.length > 0 && state.audioSources.every((s) => s.status === "loaded")
-  );
+  const isAudioLoaded = useGlobalStore((state) => {
+    const selectedOrFirst =
+      state.audioSources.find((source) => source.source.url === state.selectedAudioUrl) ?? state.audioSources[0];
+    return selectedOrFirst?.status === "loaded";
+  });
 
   const isReady = isSynced && !isLoadingAudio;
 

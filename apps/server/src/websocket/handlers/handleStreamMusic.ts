@@ -1,4 +1,6 @@
 import { IS_DEMO_MODE } from "@/demo";
+import { isLocalUploadUrlForRoom } from "@/lib/localUpload";
+import { resolveLocalSearchAudioSource } from "@/lib/localSearch";
 import { generateAudioFileName, uploadBytes } from "@/lib/r2";
 import { globalManager } from "@/managers";
 import { MUSIC_PROVIDER_MANAGER } from "@/managers/MusicProviderManager";
@@ -11,7 +13,6 @@ export const handleStreamMusic: HandlerFunction<ExtractWSRequestFrom["STREAM_MUS
   message,
   server,
 }) => {
-  if (IS_DEMO_MODE) return;
   const roomId = ws.data.roomId;
 
   // Require room to exist before processing stream request
@@ -20,6 +21,35 @@ export const handleStreamMusic: HandlerFunction<ExtractWSRequestFrom["STREAM_MUS
     console.error(`Stream request failed: Room ${roomId} not found`);
     return;
   }
+
+  const localSource = resolveLocalSearchAudioSource(message.trackId);
+  if (localSource) {
+    const existingSources = room.getAudioSources();
+    const alreadyInRoom = existingSources.some((source) => source.url === localSource.url);
+    const isLocalLibrarySource = localSource.url.startsWith("/audio/");
+    const isCurrentRoomUpload = isLocalUploadUrlForRoom(localSource.url, roomId);
+
+    if (!alreadyInRoom && !isLocalLibrarySource && !isCurrentRoomUpload) {
+      console.warn(`Ignoring local search result outside room ${roomId}: ${localSource.url}`);
+      return;
+    }
+
+    const sources = alreadyInRoom ? existingSources : room.addAudioSource(localSource);
+    sendBroadcast({
+      server,
+      roomId,
+      message: {
+        type: "ROOM_EVENT",
+        event: {
+          type: "SET_AUDIO_SOURCES",
+          sources,
+        },
+      },
+    });
+    return;
+  }
+
+  if (IS_DEMO_MODE) return;
 
   // Check if this track is already being streamed
   const trackId = message.trackId.toString();

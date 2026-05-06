@@ -36,13 +36,13 @@ export const trimFileName = (fileName: string) => {
 };
 
 export const extractFileNameFromUrl = (url: string) => {
-  // Get everything after the last slash
-  const parts = url.split("/");
-  if (parts.length > 1) {
-    const encodedFileName = parts[parts.length - 1];
+  const decodedUrl = decodeURIComponent(url);
 
-    // Decode the URL-encoded filename to get the original characters
-    const fullFileName = decodeURIComponent(encodedFileName);
+  // Local library URLs may encode nested paths as one segment, e.g.
+  // /audio/Album%2FTrack.mp3. Decode first so the UI shows only Track.
+  const parts = decodedUrl.split("/");
+  if (parts.length > 1) {
+    const fullFileName = parts[parts.length - 1];
 
     // Extract the original filename by splitting on the delimiter
     // Format: originalName___timestamp.extension

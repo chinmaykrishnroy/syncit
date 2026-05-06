@@ -1,0 +1,8 @@
+:8080 {
+	encode zstd gzip
+
+	@api path /ws /audio/* /upload/* /uploads/* /stats /default /active-rooms /discover
+	reverse_proxy @api server:8080
+
+	reverse_proxy client:3000
+}

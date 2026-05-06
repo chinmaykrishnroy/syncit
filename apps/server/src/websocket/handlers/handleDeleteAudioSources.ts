@@ -1,4 +1,5 @@
 import { IS_DEMO_MODE } from "@/demo";
+import { deleteLocalUploadByPublicUrl, HAS_LOCAL_UPLOAD_STORAGE, isLocalUploadUrlForRoom } from "@/lib/localUpload";
 import { deleteObject, extractKeyFromUrl } from "@/lib/r2";
 import { sendBroadcast } from "@/utils/responses";
 import { requireCanMutate } from "@/websocket/middlewares";
@@ -43,6 +44,17 @@ export const handleDeleteAudioSources: HandlerFunction<ExtractWSRequestFrom["DEL
 
   // Process R2 deletions and track successes
   const r2DeletionPromises = urlsToDelete.map(async (url) => {
+    if (HAS_LOCAL_UPLOAD_STORAGE && isLocalUploadUrlForRoom(url, ws.data.roomId)) {
+      try {
+        await deleteLocalUploadByPublicUrl(url, ws.data.roomId);
+        console.log(`Deleted local upload: ${url}`);
+        successfullyDeletedUrls.add(url);
+      } catch (error) {
+        console.error(`Failed to delete local upload for URL ${url}:`, error);
+      }
+      return;
+    }
+
     // Always add non-R2 URLs (like default tracks) to successful list
     if (!url.includes(roomPrefix)) {
       successfullyDeletedUrls.add(url); // Just say we've processed it

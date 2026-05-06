@@ -1,0 +1,67 @@
+name: beatsync
+
+services:
+  proxy:
+    image: caddy:2-alpine
+    depends_on:
+      client:
+        condition: service_started
+      server:
+        condition: service_started
+    ports:
+      # Change the host side if 8373 is busy, for example "8091:8080".
+      - "${BEATSYNC_HOST_PORT:-8373}:8080"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+    restart: unless-stopped
+
+  client:
+    build:
+      context: .
+      target: client
+      args:
+        # Set to 1 only for the single-room stage/demo UI.
+        NEXT_PUBLIC_DEMO_MODE: "${NEXT_PUBLIC_DEMO_MODE:-0}"
+        # Leave empty so the browser uses the proxy origin for HTTP and WebSocket.
+        NEXT_PUBLIC_API_URL: "${NEXT_PUBLIC_API_URL:-}"
+        NEXT_PUBLIC_WS_URL: "${NEXT_PUBLIC_WS_URL:-}"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      HOSTNAME: 0.0.0.0
+    restart: unless-stopped
+
+  server:
+    build:
+      context: .
+      target: server
+    environment:
+      NODE_ENV: production
+      PORT: 8080
+
+      # Demo mode uses the single-room stage UI. Keep 0 for normal create/join rooms.
+      DEMO: "${DEMO:-0}"
+      DEMO_AUDIO_DIR: "${DEMO_AUDIO_DIR:-/media/audio}"
+      DEMO_ADMIN_SECRET: "${DEMO_ADMIN_SECRET:-beatsync}"
+      LOCAL_AUDIO_DIR: "${LOCAL_AUDIO_DIR:-/media/audio}"
+      LOCAL_UPLOAD_DIR: "${LOCAL_UPLOAD_DIR:-/data/uploads}"
+      PROVIDER_URL: "${PROVIDER_URL:-}"
+
+      # Optional R2/S3-compatible storage for non-demo deployments.
+      # Keep these empty for local-only hosting. Fill them for R2 uploads/backups.
+      S3_BUCKET_NAME: "${S3_BUCKET_NAME:-}"
+      S3_PUBLIC_URL: "${S3_PUBLIC_URL:-}"
+      S3_ENDPOINT: "${S3_ENDPOINT:-}"
+      S3_ACCESS_KEY_ID: "${S3_ACCESS_KEY_ID:-}"
+      S3_SECRET_ACCESS_KEY: "${S3_SECRET_ACCESS_KEY:-}"
+    volumes:
+      # Windows Docker Desktop path for your local audio library.
+      - type: bind
+        source: "${BEATSYNC_AUDIO_PATH:-D:/Media/Audio}"
+        target: /media/audio
+        read_only: true
+      # Room-scoped local uploads for self-hosted deployments without S3/R2.
+      - type: bind
+        source: "${BEATSYNC_UPLOAD_PATH:-D:/Trash/beatsync}"
+        target: /data/uploads
+    restart: unless-stopped

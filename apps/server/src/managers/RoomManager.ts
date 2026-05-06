@@ -1,6 +1,7 @@
 import { calculateScheduleTimeMs, DEFAULT_CLIENT_RTT_MS } from "@/config";
 import { IS_DEMO_MODE } from "@/demo";
-import { deleteObjectsWithPrefix } from "@/lib/r2";
+import { deleteLocalRoomUploads, HAS_LOCAL_UPLOAD_STORAGE } from "@/lib/localUpload";
+import { deleteObjectsWithPrefix, validateR2Config } from "@/lib/r2";
 import { ChatManager } from "@/managers/ChatManager";
 import { calculateGainFromDistanceToSource } from "@/spatial";
 import { debounce } from "@/utils/debounce";
@@ -158,7 +159,12 @@ export class RoomManager {
   /**
    * Initiate audio source loading for all clients before playback
    */
-  initiateAudioSourceLoad(playAction: PlayActionType, initiatorClientId: string, server: BunServer): void {
+  initiateAudioSourceLoad(
+    playAction: PlayActionType,
+    initiatorClientId: string,
+    server: BunServer,
+    options: { assumeInitiatorLoaded?: boolean } = {}
+  ): void {
     // Clear any existing loading state
     this.clearAudioLoadingState();
 
@@ -170,6 +176,12 @@ export class RoomManager {
       return;
     }
 
+    if (IS_DEMO_MODE) {
+      this.serverRef = server;
+      this.demoAudioReadyClients.clear();
+      this.flushAudioReadyBroadcast();
+    }
+
     // Set up timeout to execute play even if some clients don't respond
     const timeout = setTimeout(() => {
       console.log(`Audio loading timeout reached after ${RoomManager.AUDIO_LOAD_TIMEOUT_MS}ms. Proceeding with play.`);
@@ -178,7 +190,7 @@ export class RoomManager {
 
     // Store pending play state
     this.pendingPlay = {
-      clientsLoaded: new Set([initiatorClientId]),
+      clientsLoaded: options.assumeInitiatorLoaded === false ? new Set() : new Set([initiatorClientId]),
       timeout,
       playAction,
       initiatorClientId,
@@ -219,18 +231,24 @@ export class RoomManager {
   /**
    * Process when a client reports they've loaded the audio source
    */
-  processClientLoadedAudioSource(clientId: string, server: BunServer): void {
-    if (IS_DEMO_MODE) {
+  processClientLoadedAudioSource(clientId: string, server: BunServer, sourceUrl?: string): void {
+    const matchesPendingSource =
+      !this.pendingPlay || !sourceUrl || sourceUrl === this.pendingPlay.playAction.audioSource;
+
+    if (IS_DEMO_MODE && matchesPendingSource) {
       this.serverRef = server;
       this.demoAudioReadyClients.add(clientId);
       this.debouncedAudioReady();
+    }
+
+    if (this.pendingPlay && !matchesPendingSource) {
       return;
     }
 
     if (!this.pendingPlay) {
-      console.warn(
-        `Room ${this.roomId}: Client ${clientId} reported audio source loaded, but no pending play state found`
-      );
+      if (!IS_DEMO_MODE) {
+        console.log(`Room ${this.roomId}: Client ${clientId} preloaded audio source`);
+      }
       return;
     }
 
@@ -1041,7 +1059,22 @@ export class RoomManager {
     this.stopHeartbeatChecking();
 
     if (!IS_DEMO_MODE) {
+      if (HAS_LOCAL_UPLOAD_STORAGE) {
+        try {
+          await deleteLocalRoomUploads(this.roomId);
+          console.log(`Room ${this.roomId} local uploads deleted`);
+        } catch (error) {
+          console.error(`Room ${this.roomId} local upload cleanup failed:`, error);
+        }
+      }
+
       try {
+        const r2Validation = validateR2Config();
+        if (!r2Validation.isValid) {
+          console.log(`Room ${this.roomId} R2 cleanup skipped: ${r2Validation.errors.join(", ")}`);
+          return;
+        }
+
         const result = await deleteObjectsWithPrefix(`room-${this.roomId}`);
         console.log(`✅ Room ${this.roomId} objects deleted: ${result.deletedCount}`);
       } catch (error) {
