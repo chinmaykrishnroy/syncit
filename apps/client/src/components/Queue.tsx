@@ -1,6 +1,8 @@
 import React from "react";
 import { cn } from "@/lib/utils";
 import { useCanMutate, useGlobalStore } from "@/store/global";
+import { sendWSRequest } from "@/utils/ws";
+import { ClientActionEnum } from "@beatsync/shared";
 import { AnimatePresence, motion } from "motion/react";
 import LoadDefaultTracksButton from "./LoadDefaultTracksButton";
 import {
@@ -20,8 +22,27 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
   const audioSources = useGlobalStore((state) => state.audioSources);
   const isInitingSystem = useGlobalStore((state) => state.isInitingSystem);
   const broadcastReorder = useGlobalStore((state) => state.broadcastReorder);
+  const searchSource = useGlobalStore((state) => state.searchSource);
+  const socket = useGlobalStore((state) => state.socket);
   const canMutate = useCanMutate();
-  // socket handled by child button component when needed
+
+  const showYouTubeQueue = searchSource === "youtube";
+  const visibleAudioSources = audioSources.filter((sourceState) => {
+    const source = sourceState.source;
+    const isYouTube = source.provider === "youtube" || source.url.includes("___yt-");
+    return showYouTubeQueue ? isYouTube : !isYouTube;
+  });
+  const hasAnyTracks = audioSources.length > 0;
+  const hasVisibleTracks = visibleAudioSources.length > 0;
+
+  React.useEffect(() => {
+    if (showYouTubeQueue || !canMutate || !socket || isInitingSystem || hasVisibleTracks) return;
+
+    sendWSRequest({
+      ws: socket,
+      request: { type: ClientActionEnum.enum.LOAD_DEFAULT_TRACKS },
+    });
+  }, [canMutate, hasVisibleTracks, isInitingSystem, showYouTubeQueue, socket]);
 
   const sensors = useSensors(
     useSensor(MouseSensor),
@@ -38,11 +59,20 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
     const { active, over } = event;
     if (!over) return;
     if (active.id !== over.id) {
-      const oldIndex = audioSources.findIndex((src) => src.source.url === active.id);
-      const newIndex = audioSources.findIndex((src) => src.source.url === over.id);
-      const newAudioSources = arrayMove(audioSources, oldIndex, newIndex);
+      const oldIndex = visibleAudioSources.findIndex((src) => src.source.url === active.id);
+      const newIndex = visibleAudioSources.findIndex((src) => src.source.url === over.id);
+      const reorderedVisible = arrayMove(visibleAudioSources, oldIndex, newIndex);
+      let visibleIndex = 0;
+      const newAudioSources = audioSources.map((sourceState) => {
+        const source = sourceState.source;
+        const isYouTube = source.provider === "youtube" || source.url.includes("___yt-");
+        if (showYouTubeQueue ? isYouTube : !isYouTube) {
+          return reorderedVisible[visibleIndex++] ?? sourceState;
+        }
+        return sourceState;
+      });
 
-      const modified = newAudioSources.map((it) => ({ url: it.source.url }));
+      const modified = newAudioSources.map((it) => it.source);
       broadcastReorder(modified);
     }
   }
@@ -51,7 +81,7 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
     <div className={cn("", className)} {...rest}>
       {/* <h2 className="text-xl font-bold mb-2 select-none">Beatsync</h2> */}
       <div className="space-y-1">
-        {audioSources.length > 0 ? (
+        {hasVisibleTracks ? (
           canMutate ? (
             <DndContext
               sensors={sensors}
@@ -59,10 +89,13 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
               collisionDetection={closestCenter}
               modifiers={[restrictToVerticalAxis, restrictToWindowEdges]}
             >
-              <SortableContext items={audioSources.map((src) => src.source.url)} strategy={verticalListSortingStrategy}>
+              <SortableContext
+                items={visibleAudioSources.map((src) => src.source.url)}
+                strategy={verticalListSortingStrategy}
+              >
                 <AnimatePresence initial={true}>
                   {/* Ensure keys are stable and unique even if duplicates attempted */}
-                  {audioSources.map((sourceState, index) => {
+                  {visibleAudioSources.map((sourceState, index) => {
                     return (
                       <QueueSortableItem
                         key={sourceState.source.url}
@@ -79,7 +112,7 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
           ) : (
             <AnimatePresence initial={true}>
               {/* Read-only view for non-admins */}
-              {audioSources.map((sourceState, index) => {
+              {visibleAudioSources.map((sourceState, index) => {
                 return (
                   <QueueSortableItem
                     key={sourceState.source.url}
@@ -101,9 +134,13 @@ export const Queue = ({ className, ...rest }: React.ComponentProps<"div">) => {
           >
             {isInitingSystem ? (
               "Loading tracks..."
+            ) : showYouTubeQueue ? (
+              <div className="text-sm text-neutral-400">
+                {hasAnyTracks ? "No YouTube tracks in this room" : "Search YouTube to build this room queue"}
+              </div>
             ) : canMutate ? (
               <>
-                <div className="text-sm text-neutral-400">No tracks yet</div>
+                <div className="text-sm text-neutral-400">Loading library tracks...</div>
                 <LoadDefaultTracksButton />
               </>
             ) : (

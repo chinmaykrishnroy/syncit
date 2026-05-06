@@ -92,7 +92,13 @@ function getSourceLabels(url: string): { title: string; collection: string; sear
 }
 
 function toCandidate(source: AudioSourceType): LocalSearchCandidate {
-  const labels = getSourceLabels(source.url);
+  const labels = source.title
+    ? {
+        title: source.title,
+        collection: source.artist ?? source.provider ?? "Room queue",
+        searchText: `${source.title} ${source.artist ?? ""} ${source.provider ?? ""} ${source.url}`,
+      }
+    : getSourceLabels(source.url);
   return {
     source,
     ...labels,

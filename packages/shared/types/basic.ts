@@ -14,8 +14,18 @@ export const PositionSchema = z.object({
 });
 export type PositionType = z.infer<typeof PositionSchema>;
 
+export const AudioSourceProviderSchema = z.enum(["library", "upload", "youtube", "provider"]);
+export type AudioSourceProviderType = z.infer<typeof AudioSourceProviderSchema>;
+
 export const AudioSourceSchema = z.object({
   url: z.string(),
+  provider: AudioSourceProviderSchema.optional(),
+  title: z.string().optional(),
+  artist: z.string().optional(),
+  duration: z.number().nonnegative().optional(),
+  thumbnail: z.string().optional(),
+  externalId: z.string().optional(),
+  externalUrl: z.string().optional(),
 });
 export type AudioSourceType = z.infer<typeof AudioSourceSchema>;
 

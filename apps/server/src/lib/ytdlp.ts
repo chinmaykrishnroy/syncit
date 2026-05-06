@@ -21,6 +21,21 @@ export interface YtDlpDownloadResult {
   duration: number;
 }
 
+const DUPLICATE_TITLE_WORDS = new Set([
+  "audio",
+  "full",
+  "hd",
+  "hq",
+  "karaoke",
+  "lyric",
+  "lyrical",
+  "lyrics",
+  "official",
+  "song",
+  "video",
+  "visualizer",
+]);
+
 function readBooleanEnv(name: string, fallback: boolean): boolean {
   const value = process.env[name]?.trim().toLowerCase();
   if (!value) return fallback;
@@ -166,6 +181,60 @@ function uniqueTracks(tracks: YtTrackType[]): YtTrackType[] {
   return unique;
 }
 
+function normalizeWords(value: string): string[] {
+  return value
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, " ")
+    .replace(/&/g, " and ")
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .map((word) => word.trim())
+    .filter((word) => word.length > 1 && !DUPLICATE_TITLE_WORDS.has(word) && !/^\d+$/.test(word));
+}
+
+function getPrimaryTitle(value: string): string {
+  return value.split(/\s[-|:]\s|\|/)[0]?.trim() || value.trim();
+}
+
+function getLikelyArtist(seed: YtTrackType): string {
+  const channel = seed.channel
+    .replace(/\b(official|topic|vevo|music|songs|song|channel|records|entertainment)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (channel && channel.length <= 40 && !/youtube/i.test(channel)) {
+    return channel;
+  }
+
+  const titleParts = seed.title.split(/\s[-|]\s|\|/).map((part) => part.trim()).filter(Boolean);
+  const likelyArtistPart = titleParts.find((part) => /\b(feat|ft|singer|artist|arijit|shreya|atif|jubin|kk)\b/i.test(part));
+  return likelyArtistPart ?? titleParts[1] ?? "";
+}
+
+function isNearDuplicate(seed: YtTrackType, candidate: YtTrackType): boolean {
+  if (seed.id === candidate.id || seed.url === candidate.url) return true;
+
+  const seedPrimary = normalizeWords(getPrimaryTitle(seed.title));
+  const candidatePrimary = normalizeWords(getPrimaryTitle(candidate.title));
+  if (seedPrimary.length === 0 || candidatePrimary.length === 0) return false;
+
+  const seedPhrase = seedPrimary.join(" ");
+  const candidatePhrase = candidatePrimary.join(" ");
+  if (seedPhrase.length > 4 && (candidatePhrase.includes(seedPhrase) || seedPhrase.includes(candidatePhrase))) {
+    return true;
+  }
+
+  const seedSet = new Set(seedPrimary);
+  const candidateSet = new Set(candidatePrimary);
+  let overlap = 0;
+  for (const word of candidateSet) {
+    if (seedSet.has(word)) overlap++;
+  }
+
+  const overlapRatio = overlap / Math.min(seedSet.size, candidateSet.size);
+  return overlapRatio >= 0.75;
+}
+
 export async function isYtDlpAvailable(): Promise<boolean> {
   try {
     await runYtDlp(["--version"], 5_000);
@@ -190,19 +259,25 @@ export async function ytDlpSearch(query: string, limit = YTDLP_SEARCH_LIMIT): Pr
 export async function ytDlpSuggestions(seed: YtTrackType, limit = YTDLP_SUGGESTION_TARGET): Promise<YtTrackType[]> {
   if (limit <= 0) return [];
 
+  const primaryTitle = getPrimaryTitle(seed.title);
+  const artist = getLikelyArtist(seed);
   const queries = [
-    `${seed.channel} ${seed.title}`,
-    seed.channel && seed.channel !== "YouTube" ? `${seed.channel} songs` : "",
-    seed.title,
+    artist ? `${artist} songs` : "",
+    artist ? `${artist} best songs` : "",
+    artist ? `${artist} hits` : "",
+    artist ? `${artist} music playlist` : "",
+    seed.channel && seed.channel !== "YouTube" ? `${seed.channel} related songs` : "",
+    `${primaryTitle} similar songs`,
   ].filter(Boolean);
 
   const tracks: YtTrackType[] = [];
   const exclude = new Set([seed.id, seed.url]);
 
   for (const query of queries) {
-    const results = await ytDlpSearch(query, Math.min(25, limit + 5));
+    const results = await ytDlpSearch(query, 25);
     for (const result of results) {
       if (exclude.has(result.id) || exclude.has(result.url)) continue;
+      if (isNearDuplicate(seed, result)) continue;
       tracks.push(result);
     }
     if (uniqueTracks(tracks).length >= limit) break;

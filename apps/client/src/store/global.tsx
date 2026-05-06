@@ -322,7 +322,7 @@ const initialState: GlobalStateValues = {
   searchQuery: "",
   searchOffset: 0,
   hasMoreResults: false,
-  searchSource: "library",
+  searchSource: "youtube",
   ytSearchResults: null,
 
   // Stream job tracking

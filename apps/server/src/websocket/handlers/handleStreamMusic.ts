@@ -104,7 +104,7 @@ export const handleStreamMusic: HandlerFunction<ExtractWSRequestFrom["STREAM_MUS
     const r2Url = await uploadBytes(arrayBuffer, roomId, fileName, contentType);
 
     // Add the audio source to the room and get updated sources list
-    const sources = room.addAudioSource({ url: r2Url });
+    const sources = room.addAudioSource({ url: r2Url, provider: "provider", title: originalName });
 
     console.log(`Successfully uploaded track to R2: ${r2Url}`);
     console.log(`Broadcasting new audio sources to room ${roomId}: ${sources.length} total sources`);

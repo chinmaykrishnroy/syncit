@@ -1,9 +1,8 @@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useGlobalStore } from "@/store/global";
-import { Library, ListMusic, PartyPopper } from "lucide-react";
+import { Library, ListMusic, Loader2, PartyPopper } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { TopBar } from "../room/TopBar";
-import { SyncProgress } from "../ui/SyncProgress";
 import { BeatFlash } from "./BeatFlash";
 import { Bottom } from "./Bottom";
 import { Left } from "./Left";
@@ -19,7 +18,7 @@ export const Dashboard = ({ roomId }: DashboardProps) => {
   const isLoadingAudio = useGlobalStore((state) => state.isInitingSystem);
   const hasUserStartedSystem = useGlobalStore((state) => state.hasUserStartedSystem);
 
-  const isReady = isSynced && !isLoadingAudio;
+  const isReady = (isSynced || hasUserStartedSystem) && !isLoadingAudio;
 
   const containerVariants = {
     hidden: { opacity: 0 },
@@ -38,8 +37,12 @@ export const Dashboard = ({ roomId }: DashboardProps) => {
       {/* Top bar: Fixed height */}
       <TopBar roomId={roomId} />
 
-      {/* Show SyncProgress during reconnection (when user has already started but lost sync) */}
-      {!isSynced && hasUserStartedSystem && !isLoadingAudio && <SyncProgress />}
+      {!isSynced && hasUserStartedSystem && !isLoadingAudio && (
+        <div className="fixed right-4 top-11 z-[70] flex items-center gap-2 rounded-md border border-yellow-500/20 bg-neutral-900/90 px-3 py-2 text-xs text-yellow-200 shadow-lg backdrop-blur">
+          <Loader2 className="size-3 animate-spin" />
+          <span>Reconnecting quietly...</span>
+        </div>
+      )}
 
       {isReady && (
         <motion.div

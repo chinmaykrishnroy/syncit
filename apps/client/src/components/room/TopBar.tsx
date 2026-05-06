@@ -15,6 +15,7 @@ interface TopBarProps {
 export const TopBar = ({ roomId }: TopBarProps) => {
   const isLoadingAudio = useGlobalStore((state) => state.isInitingSystem);
   const isSynced = useGlobalStore((state) => state.isSynced);
+  const hasUserStartedSystem = useGlobalStore((state) => state.hasUserStartedSystem);
   const roundTripEstimate = useGlobalStore((state) => state.roundTripEstimate);
   const connectedClientCount = useGlobalStore((state) => state.connectedClients.length);
   const clockOffset = useGlobalStore((state) => state.offsetEstimate);
@@ -25,7 +26,7 @@ export const TopBar = ({ roomId }: TopBarProps) => {
   const isAdmin = currentUser?.isAdmin || false;
 
   // Show minimal nav bar when synced and not loading
-  if (!isLoadingAudio && isSynced) {
+  if (!isLoadingAudio && (isSynced || hasUserStartedSystem)) {
     return (
       <div className="h-8 bg-black/80 backdrop-blur-md z-50 flex items-center justify-between px-4 border-b border-zinc-800">
         <div className="flex items-center space-x-4 text-xs text-neutral-400 py-2 md:py-0">
@@ -87,11 +88,15 @@ export const TopBar = ({ roomId }: TopBarProps) => {
           {/* Hide separator on small screens */}
           <div className="hidden md:block">|</div>
           {/* Hide Offset/RTT on small screens */}
-          <div className="hidden md:flex items-center space-x-2">
-            <span>Offset: {clockOffset.toFixed(2)}ms</span>
-            <span>RTT: {roundTripEstimate.toFixed(2)}ms</span>
-            <span>OL: {((audioContextManager.getContext().outputLatency ?? 0) * 1000).toFixed(0)}ms</span>
-          </div>
+          {isSynced ? (
+            <div className="hidden md:flex items-center space-x-2">
+              <span>Offset: {clockOffset.toFixed(2)}ms</span>
+              <span>RTT: {roundTripEstimate.toFixed(2)}ms</span>
+              <span>OL: {((audioContextManager.getContext().outputLatency ?? 0) * 1000).toFixed(0)}ms</span>
+            </div>
+          ) : (
+            <div className="hidden md:flex items-center text-yellow-400">Reconnecting in background</div>
+          )}
         </div>
 
         <div className="flex items-center justify-center gap-2.5">

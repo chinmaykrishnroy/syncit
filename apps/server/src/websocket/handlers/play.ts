@@ -1,7 +1,9 @@
 import type { ExtractWSRequestFrom } from "@beatsync/shared";
 import { IS_DEMO_MODE } from "@/demo";
+import { IS_YTDLP_ENABLED } from "@/lib/ytdlp";
 import { requireCanMutate } from "@/websocket/middlewares";
 import type { HandlerFunction } from "@/websocket/types";
+import { ensureYtQueueAhead } from "./handleYtStream";
 
 export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, message, server }) => {
   const { room } = requireCanMutate(ws);
@@ -17,5 +19,26 @@ export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, 
   } else {
     // Initiate audio loading for all clients. The play executes after all clients load or timeout.
     room.initiateAudioSourceLoad(message, ws.data.clientId, server);
+  }
+
+  if (IS_YTDLP_ENABLED) {
+    const source = room.getAudioSources().find((audioSource) => audioSource.url === message.audioSource);
+    if (source?.provider === "youtube" && source.externalId && source.externalUrl) {
+      void ensureYtQueueAhead({
+        room,
+        roomId: ws.data.roomId,
+        server,
+        currentAudioUrl: source.url,
+        track: {
+          id: source.externalId,
+          title: source.title ?? "YouTube audio",
+          channel: source.artist ?? "YouTube",
+          duration: source.duration ?? 0,
+          thumbnail: source.thumbnail ?? "",
+          url: source.externalUrl,
+        },
+        target: 10,
+      }).catch((error) => console.error("[yt-dlp] Autoplay queue replenish failed:", error));
+    }
   }
 };

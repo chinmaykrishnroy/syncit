@@ -20,7 +20,7 @@ import type { RoomManager } from "@/managers/RoomManager";
 import { sendBroadcast } from "@/utils/responses";
 import type { BunServer } from "@/utils/websocket";
 import type { HandlerFunction } from "@/websocket/types";
-import type { ExtractWSRequestFrom, YtTrackType } from "@beatsync/shared";
+import type { AudioSourceType, ExtractWSRequestFrom, PlayActionType, YtTrackType } from "@beatsync/shared";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -30,6 +30,12 @@ interface DownloadContext {
   roomId: string;
   server: BunServer;
   track: YtTrackType;
+}
+
+interface DownloadResult {
+  added: boolean;
+  audioUrl: string;
+  source: AudioSourceType;
 }
 
 function sendStreamJobUpdate(room: RoomManager, roomId: string, server: BunServer): void {
@@ -57,12 +63,29 @@ function sendAudioSources(room: RoomManager, roomId: string, server: BunServer):
   });
 }
 
-function addSourceIfMissing(room: RoomManager, roomId: string, server: BunServer, audioUrl: string): boolean {
-  if (room.getAudioSources().some((source) => source.url === audioUrl)) {
+function toYtAudioSource(track: YtTrackType, audioUrl: string): AudioSourceType {
+  return {
+    url: audioUrl,
+    provider: "youtube",
+    title: track.title,
+    artist: track.channel,
+    duration: track.duration,
+    thumbnail: track.thumbnail,
+    externalId: track.id,
+    externalUrl: track.url,
+  };
+}
+
+function isYtSource(source: AudioSourceType): boolean {
+  return source.provider === "youtube" || source.url.includes("___yt-");
+}
+
+function addSourceIfMissing(room: RoomManager, roomId: string, server: BunServer, source: AudioSourceType): boolean {
+  if (room.getAudioSources().some((existing) => existing.url === source.url)) {
     return false;
   }
 
-  room.addAudioSource({ url: audioUrl });
+  room.addAudioSource(source);
   sendAudioSources(room, roomId, server);
   return true;
 }
@@ -101,17 +124,19 @@ async function getExistingLocalTrackUrl(roomId: string, track: YtTrackType): Pro
   return createLocalUploadUrls(roomId, fileName).publicUrl;
 }
 
-async function downloadAndAddYtTrack({ room, roomId, server, track }: DownloadContext): Promise<boolean> {
+async function downloadAndAddYtTrack({ room, roomId, server, track }: DownloadContext): Promise<DownloadResult | null> {
   const jobKey = `yt:${track.id || track.url}`;
 
   if (room.hasActiveStreamJob(jobKey)) {
     console.log(`[yt-dlp] Job already active for ${jobKey} in room ${roomId}`);
-    return false;
+    return null;
   }
 
   const existingLocalUrl = await getExistingLocalTrackUrl(roomId, track);
   if (existingLocalUrl) {
-    return addSourceIfMissing(room, roomId, server, existingLocalUrl);
+    const source = toYtAudioSource(track, existingLocalUrl);
+    const added = addSourceIfMissing(room, roomId, server, source);
+    return { added, audioUrl: existingLocalUrl, source };
   }
 
   let downloadDir: string | null = null;
@@ -123,19 +148,22 @@ async function downloadAndAddYtTrack({ room, roomId, server, track }: DownloadCo
     console.log(`[yt-dlp] Downloading ${track.title}: ${track.url}`);
 
     const download = await ytDlpDownload(track.url, downloadDir);
+    const hydratedTrack = {
+      ...track,
+      title: track.title || download.title,
+      channel: track.channel || download.channel,
+      duration: track.duration || download.duration,
+    };
     const audioUrl = await storeDownloadedTrack({
       roomId,
-      track: {
-        ...track,
-        title: track.title || download.title,
-        channel: track.channel || download.channel,
-        duration: track.duration || download.duration,
-      },
+      track: hydratedTrack,
       downloadedPath: download.filePath,
     });
 
+    const source = toYtAudioSource(hydratedTrack, audioUrl);
     console.log(`[yt-dlp] Added ${track.title} to room ${roomId}: ${audioUrl}`);
-    return addSourceIfMissing(room, roomId, server, audioUrl);
+    const added = addSourceIfMissing(room, roomId, server, source);
+    return { added, audioUrl, source };
   } finally {
     if (downloadDir) {
       await rm(downloadDir, { force: true, recursive: true });
@@ -146,25 +174,63 @@ async function downloadAndAddYtTrack({ room, roomId, server, track }: DownloadCo
   }
 }
 
-async function prefetchYtSuggestions({ room, roomId, server, track }: DownloadContext): Promise<void> {
+export async function ensureYtQueueAhead({
+  room,
+  roomId,
+  server,
+  track,
+  currentAudioUrl,
+  target = YTDLP_SUGGESTION_TARGET,
+}: DownloadContext & { currentAudioUrl: string; target?: number }): Promise<void> {
   if (!IS_YTDLP_PREFETCH_ENABLED || YTDLP_SUGGESTION_TARGET <= 0 || YTDLP_MAX_PREFETCH <= 0) return;
 
-  const target = Math.min(YTDLP_SUGGESTION_TARGET, YTDLP_MAX_PREFETCH);
-  const candidates = await ytDlpSuggestions(track, Math.min(25, target + 5));
+  const sources = room.getAudioSources();
+  const currentIndex = sources.findIndex((source) => source.url === currentAudioUrl);
+  const ytAfterCurrent =
+    currentIndex >= 0 ? sources.slice(currentIndex + 1).filter(isYtSource).length : sources.filter(isYtSource).length;
+  const missing = Math.max(0, Math.min(target, YTDLP_MAX_PREFETCH) - ytAfterCurrent);
+  if (missing <= 0) return;
+
+  const existingKeys = new Set(
+    sources.flatMap((source) => [source.url, source.externalId ?? "", source.externalUrl ?? ""]).filter(Boolean)
+  );
+  const candidates = await ytDlpSuggestions(track, Math.min(25, missing + 10));
   let queued = 0;
 
   for (const candidate of candidates) {
-    if (queued >= target) break;
+    if (queued >= missing) break;
+    if (existingKeys.has(candidate.id) || existingKeys.has(candidate.url)) continue;
 
     try {
-      const added = await downloadAndAddYtTrack({ room, roomId, server, track: candidate });
-      if (added || room.getAudioSources().some((source) => source.url.includes(candidate.id))) {
+      const result = await downloadAndAddYtTrack({ room, roomId, server, track: candidate });
+      if (result?.added) {
+        existingKeys.add(candidate.id);
+        existingKeys.add(candidate.url);
+        existingKeys.add(result.audioUrl);
         queued++;
       }
     } catch (error) {
       console.error(`[yt-dlp] Failed to prefetch suggestion ${candidate.title}:`, error);
     }
   }
+}
+
+function autoplayDownloadedTrack({
+  room,
+  server,
+  audioUrl,
+}: {
+  room: RoomManager;
+  server: BunServer;
+  audioUrl: string;
+}): void {
+  const playAction: PlayActionType = {
+    type: "PLAY",
+    trackTimeSeconds: 0,
+    audioSource: audioUrl,
+  };
+
+  room.initiateAudioSourceLoad(playAction, "", server, { assumeInitiatorLoaded: false });
 }
 
 export const handleYtStream: HandlerFunction<ExtractWSRequestFrom["YT_STREAM"]> = async ({ ws, message, server }) => {
@@ -178,9 +244,12 @@ export const handleYtStream: HandlerFunction<ExtractWSRequestFrom["YT_STREAM"]> 
   }
 
   try {
-    await downloadAndAddYtTrack({ room, roomId, server, track: message.track });
+    const result = await downloadAndAddYtTrack({ room, roomId, server, track: message.track });
+    if (!result) return;
 
-    void prefetchYtSuggestions({ room, roomId, server, track: message.track }).catch((error) => {
+    autoplayDownloadedTrack({ room, server, audioUrl: result.audioUrl });
+
+    void ensureYtQueueAhead({ room, roomId, server, track: message.track, currentAudioUrl: result.audioUrl }).catch((error) => {
       console.error("[yt-dlp] Suggestion prefetch failed:", error);
     });
   } catch (error) {

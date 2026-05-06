@@ -1,5 +1,5 @@
 import { readdirSync } from "fs";
-import { relative, resolve, sep } from "path";
+import { basename, relative, resolve, sep } from "path";
 import type { AudioSourceType } from "@beatsync/shared";
 
 export const IS_DEMO_MODE = process.env.DEMO === "1";
@@ -58,7 +58,11 @@ export function getDemoAudioUrl(filename: string): string {
 }
 
 export function getDemoAudioSources(): AudioSourceType[] {
-  return AUDIO_FILENAMES.map((filename) => ({ url: getDemoAudioUrl(filename) }));
+  return AUDIO_FILENAMES.map((filename) => ({
+    url: getDemoAudioUrl(filename),
+    provider: "library",
+    title: basename(filename).replace(/\.[^/.]+$/, ""),
+  }));
 }
 
 export function getLocalAudioSources(): AudioSourceType[] {

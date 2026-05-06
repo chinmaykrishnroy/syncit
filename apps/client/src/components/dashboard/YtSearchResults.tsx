@@ -1,9 +1,9 @@
 "use client";
 
-import { cn } from "@/lib/utils";
-import { useGlobalStore } from "@/store/global";
+import { cn, extractFileNameFromUrl } from "@/lib/utils";
+import { AudioSourceState, useGlobalStore } from "@/store/global";
 import type { YtTrackType } from "@beatsync/shared";
-import { Plus, Youtube } from "lucide-react";
+import { ListMusic, Plus, Youtube } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import { useRef } from "react";
 import { toast } from "sonner";
@@ -15,8 +15,12 @@ interface YtSearchResultsProps {
 
 export function YtSearchResults({ className, onTrackSelect }: YtSearchResultsProps) {
   const ytSearchResults = useGlobalStore((state) => state.ytSearchResults);
+  const searchQuery = useGlobalStore((state) => state.searchQuery);
+  const audioSources = useGlobalStore((state) => state.audioSources);
   const isSearching = useGlobalStore((state) => state.isSearching);
   const ytStreamTrack = useGlobalStore((state) => state.ytStreamTrack);
+  const changeAudioSource = useGlobalStore((state) => state.changeAudioSource);
+  const broadcastPlay = useGlobalStore((state) => state.broadcastPlay);
   const streamingTracksRef = useRef<Set<string>>(new Set());
 
   const formatTime = (seconds: number) => {
@@ -40,6 +44,12 @@ export function YtSearchResults({ className, onTrackSelect }: YtSearchResultsPro
       streamingTracksRef.current.delete(track.id);
       toast.error("Failed to add YouTube track");
     }
+  };
+
+  const handlePlayQueuedTrack = (sourceState: AudioSourceState) => {
+    changeAudioSource(sourceState.source.url);
+    broadcastPlay(0);
+    onTrackSelect?.();
   };
 
   if (isSearching) {
@@ -95,9 +105,30 @@ export function YtSearchResults({ className, onTrackSelect }: YtSearchResultsPro
     );
   }
 
-  const tracks = ytSearchResults?.type === "success" ? ytSearchResults.response.tracks : [];
+  const query = searchQuery.trim().toLowerCase();
+  const queuedTracks = audioSources.filter((sourceState) => {
+    const source = sourceState.source;
+    const isYouTube = source.provider === "youtube" || source.url.includes("___yt-");
+    if (!isYouTube || !query) return false;
 
-  if (!tracks.length) {
+    const text = `${source.title ?? ""} ${source.artist ?? ""} ${extractFileNameFromUrl(source.url)}`.toLowerCase();
+    return query.split(/\s+/).every((term) => text.includes(term));
+  });
+
+  const queuedKeys = new Set(
+    queuedTracks.flatMap((sourceState) => [
+      sourceState.source.externalId ?? "",
+      sourceState.source.externalUrl ?? "",
+      sourceState.source.url,
+    ])
+  );
+
+  const tracks =
+    ytSearchResults?.type === "success"
+      ? ytSearchResults.response.tracks.filter((track) => !queuedKeys.has(track.id) && !queuedKeys.has(track.url))
+      : [];
+
+  if (!queuedTracks.length && !tracks.length) {
     return (
       <motion.div
         initial={{ opacity: 0 }}
@@ -113,6 +144,52 @@ export function YtSearchResults({ className, onTrackSelect }: YtSearchResultsPro
 
   return (
     <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className={cn("space-y-1", className)}>
+      {queuedTracks.length > 0 && (
+        <div className="px-3 pb-1 pt-1">
+          <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-neutral-500">
+            <ListMusic className="size-3" />
+            In this room
+          </div>
+          <div className="space-y-1">
+            {queuedTracks.map((sourceState, index) => (
+              <motion.div
+                key={sourceState.source.url}
+                initial={{ opacity: 0, filter: "blur(8px)" }}
+                animate={{ opacity: 1, filter: "blur(0px)" }}
+                transition={{ duration: 0.2, delay: index * 0.03, ease: "easeInOut" }}
+                className="group hover:bg-neutral-800 px-3 py-2 transition-all duration-200 cursor-pointer flex items-center gap-3 rounded-md"
+                onClick={() => handlePlayQueuedTrack(sourceState)}
+              >
+                <div className="w-10 h-10 rounded bg-neutral-800 flex items-center justify-center flex-shrink-0">
+                  <Youtube className="w-5 h-5 text-red-400" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <h4 className="font-normal text-white truncate text-sm">
+                    {sourceState.source.title ?? extractFileNameFromUrl(sourceState.source.url)}
+                  </h4>
+                  <p className="text-xs text-neutral-400 truncate">{sourceState.source.artist ?? "YouTube queue"}</p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Play queued track"
+                  className="h-6 w-6 flex items-center justify-center rounded opacity-0 group-hover:opacity-100 transition-all duration-200 text-neutral-400 hover:text-white hover:bg-neutral-700"
+                >
+                  <Plus className="h-3 w-3" />
+                </button>
+              </motion.div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {tracks.length > 0 && (
+        <div className="px-3 pb-1 pt-2">
+          <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wide text-neutral-500">
+            <Youtube className="size-3" />
+            From YouTube
+          </div>
+        </div>
+      )}
       <AnimatePresence>
         {tracks.map((track, index) => (
           <motion.div

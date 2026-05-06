@@ -174,7 +174,7 @@ export const handleUploadComplete = async (req: Request, server: BunServer) => {
       return errorResponse("Room not found. The room may have been closed during upload.", 404);
     }
 
-    const sources = room.addAudioSource({ url: publicUrl });
+    const sources = room.addAudioSource({ url: publicUrl, provider: "upload" });
 
     console.log(`✅ Audio upload completed - broadcasting to room ${roomId} new sources: ${JSON.stringify(sources)}`);
 

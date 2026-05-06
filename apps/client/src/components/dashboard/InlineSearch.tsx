@@ -155,8 +155,12 @@ export function InlineSearch() {
       return;
     }
 
+    if (canMutate) {
+      setShowResults(true);
+      setIsSearching(true);
+    }
     debouncedSearch(watchedQuery);
-  }, [watchedQuery, debouncedSearch, setHasMoreResults, setIsSearching, setSearchResults, setYtSearchResults]);
+  }, [canMutate, watchedQuery, debouncedSearch, setHasMoreResults, setIsSearching, setSearchResults, setYtSearchResults]);
 
   React.useEffect(() => {
     return () => debouncedSearch.cancel();

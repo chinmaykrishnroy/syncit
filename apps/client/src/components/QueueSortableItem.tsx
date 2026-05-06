@@ -237,9 +237,10 @@ export const QueueSortableItem = ({
               isLoading && "opacity-60"
             )}
           >
-            {extractFileNameFromUrl(sourceState.source.url)}
+            {sourceState.source.title ?? extractFileNameFromUrl(sourceState.source.url)}
             {isError && sourceState.error && <span className="text-xs text-red-400 ml-2">({sourceState.error})</span>}
           </div>
+          {sourceState.source.artist && <div className="text-xs text-neutral-500 truncate">{sourceState.source.artist}</div>}
         </div>
 
         {/* Duration & Delete Button */}

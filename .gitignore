@@ -14,6 +14,10 @@ logs/
 
 # Local dev
 local/
+.env
+apps/.env
+apps/client/.env
+apps/server/.env
 
 .vscode/
 docs/
