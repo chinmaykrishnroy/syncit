@@ -6,6 +6,7 @@ import {
   HAS_LOCAL_UPLOAD_STORAGE,
   saveLocalFile,
 } from "@/lib/localUpload";
+import { rankYtRecommendations, recordPlaybackEvent } from "@/lib/recommenderClient";
 import { uploadFile, validateR2Config } from "@/lib/r2";
 import {
   IS_YTDLP_ENABLED,
@@ -221,10 +222,17 @@ export async function ensureYtQueueAhead({
   const existingKeys = new Set(
     sources.flatMap((source) => [source.url, source.externalId ?? "", source.externalUrl ?? ""]).filter(Boolean)
   );
+  const seedSource =
+    sources.find((source) => source.url === currentAudioUrl) ?? toYtAudioSource(track, currentAudioUrl);
   const candidates = await ytDlpSuggestions(track, Math.min(25, missing + 10));
+  const rankedCandidates = await rankYtRecommendations({
+    seed: seedSource,
+    candidates,
+    limit: Math.min(25, missing + 10),
+  });
   let queued = 0;
 
-  for (const candidate of candidates) {
+  for (const candidate of rankedCandidates) {
     if (queued >= missing) break;
     if (existingKeys.has(candidate.id) || existingKeys.has(candidate.url)) continue;
 
@@ -274,6 +282,7 @@ export const handleYtStream: HandlerFunction<ExtractWSRequestFrom["YT_STREAM"]> 
     const result = await downloadAndAddYtTrack({ room, roomId, server, track: message.track });
     if (!result) return;
 
+    recordPlaybackEvent({ roomId, source: result.source });
     autoplayDownloadedTrack({ room, server, audioUrl: result.audioUrl });
 
     void ensureYtQueueAhead({ room, roomId, server, track: message.track, currentAudioUrl: result.audioUrl }).catch(

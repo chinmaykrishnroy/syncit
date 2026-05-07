@@ -15,6 +15,21 @@ services:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     restart: unless-stopped
 
+  recommender:
+    build:
+      context: ./services/recommender
+    environment:
+      RECOMMENDER_HOST: 0.0.0.0
+      RECOMMENDER_PORT: 8090
+      RECOMMENDER_DATA_DIR: /data/recommender
+      RECOMMENDER_MAX_TRACKS: "${RECOMMENDER_MAX_TRACKS:-5000}"
+      RECOMMENDER_MAX_TRANSITIONS_PER_TRACK: "${RECOMMENDER_MAX_TRANSITIONS_PER_TRACK:-150}"
+    volumes:
+      - type: bind
+        source: "${BEATSYNC_RECOMMENDER_PATH:-D:/Trash/beatsync/_recommender}"
+        target: /data/recommender
+    restart: unless-stopped
+
   client:
     build:
       context: .
@@ -35,6 +50,9 @@ services:
     build:
       context: .
       target: server
+    depends_on:
+      recommender:
+        condition: service_started
     environment:
       NODE_ENV: production
       PORT: 8080
@@ -54,6 +72,10 @@ services:
       YTDLP_SEARCH_LIMIT: "${YTDLP_SEARCH_LIMIT:-10}"
       YTDLP_SUGGESTION_TARGET: "${YTDLP_SUGGESTION_TARGET:-10}"
       YTDLP_MAX_PREFETCH: "${YTDLP_MAX_PREFETCH:-10}"
+
+      # Optional local recommendation service for reusable, persistent ranking.
+      RECOMMENDER_URL: "${RECOMMENDER_URL:-http://recommender:8090}"
+      RECOMMENDER_TIMEOUT_MS: "${RECOMMENDER_TIMEOUT_MS:-2500}"
 
       # Optional R2/S3-compatible storage for non-demo deployments.
       # Keep these empty for local-only hosting. Fill them for R2 uploads/backups.
