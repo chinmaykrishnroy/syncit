@@ -1,11 +1,6 @@
 import { z } from "zod";
 import { LOW_PASS_CONSTANTS } from "../constants";
-import {
-  LocationSchema,
-  PauseActionSchema,
-  PlayActionSchema,
-  SetPlaybackControlsSchema,
-} from "./WSRequest";
+import { LocationSchema, PauseActionSchema, PlayActionSchema, SetPlaybackControlsSchema } from "./WSRequest";
 import { AudioSourceSchema, ChatMessageSchema, PositionSchema } from "./basic";
 
 // Client change
@@ -66,10 +61,7 @@ const RoomEventSchema = z.object({
 // SCHEDULED ACTIONS
 const SpatialConfigSchema = z.object({
   type: z.literal("SPATIAL_CONFIG"),
-  gains: z.record(
-    z.string(),
-    z.object({ gain: z.number().min(0).max(1), rampTime: z.number() })
-  ),
+  gains: z.record(z.string(), z.object({ gain: z.number().min(0).max(1), rampTime: z.number() })),
   listeningSource: PositionSchema,
 });
 
@@ -103,6 +95,9 @@ export type LowPassConfigType = z.infer<typeof LowPassConfigSchema>;
 const StreamJobUpdateSchema = z.object({
   type: z.literal("STREAM_JOB_UPDATE"),
   activeJobCount: z.number().nonnegative(),
+  status: z.enum(["started", "ready", "error"]).optional(),
+  message: z.string().optional(),
+  trackTitle: z.string().optional(),
 });
 export type StreamJobUpdateType = z.infer<typeof StreamJobUpdateSchema>;
 

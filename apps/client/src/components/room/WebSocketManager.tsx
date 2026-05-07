@@ -12,6 +12,7 @@ import { validateProbePair, getProbeStats, NTPMeasurement } from "@/utils/ntp";
 import { sendWSRequest } from "@/utils/ws";
 import { ClientActionEnum, epochNow, NTPResponseMessageType, WSResponseSchema } from "@beatsync/shared";
 import { useEffect } from "react";
+import { toast } from "sonner";
 
 /**
  * Process an NTP_RESPONSE into a measurement and attempt to complete a probe pair.
@@ -28,6 +29,8 @@ const handleNTPResponse = (response: NTPResponseMessageType): NTPMeasurement | n
 
   return validateProbePair({ measurement, probeGroupId, probeGroupIndex });
 };
+
+const normalizeSearchQuery = (query: string) => query.trim().replace(/\s+/g, " ");
 
 interface WebSocketManagerProps {
   roomId: string;
@@ -240,14 +243,25 @@ export const WebSocketManager = ({ roomId, username }: WebSocketManagerProps) =>
         console.log("Received YouTube search response:", response);
         const { setYtSearchResults, setIsSearching, setIsLoadingMoreResults, setHasMoreResults } =
           useGlobalStore.getState();
+        const currentState = useGlobalStore.getState();
+        const responseQuery =
+          response.response.type === "success" ? response.response.response.query : response.response.query;
+        if (responseQuery && normalizeSearchQuery(responseQuery) !== normalizeSearchQuery(currentState.searchQuery))
+          return;
+        if (currentState.searchSource !== "youtube") return;
 
         setYtSearchResults(response.response);
         setIsSearching(false);
         setIsLoadingMoreResults(false);
         setHasMoreResults(false);
       } else if (response.type === "STREAM_JOB_UPDATE") {
-        console.log("Received stream job update:", response.activeJobCount);
+        console.log("Received stream job update:", response);
         setActiveStreamJobs(response.activeJobCount);
+        if (response.status === "error") {
+          toast.error(response.message ?? "Could not download this YouTube track", {
+            description: response.trackTitle,
+          });
+        }
       } else if (response.type === "DEMO_USER_COUNT") {
         if (useGlobalStore.getState().demoUserCount !== response.count) {
           useGlobalStore.setState({ demoUserCount: response.count });

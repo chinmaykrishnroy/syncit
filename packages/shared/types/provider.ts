@@ -2,11 +2,7 @@ import { z } from "zod";
 
 export const SearchParamsSchema = z.object({
   q: z.string().min(1, "Query is required"),
-  offset: z
-    .number()
-    .max(1000, "Offset must be less than 1000")
-    .min(0, "Offset must be 0 or greater")
-    .default(0),
+  offset: z.number().max(1000, "Offset must be less than 1000").min(0, "Offset must be 0 or greater").default(0),
 });
 
 export const TrackParamsSchema = z.object({
@@ -114,6 +110,7 @@ const YtSearchSuccessResponseSchema = z.object({
 const YtSearchErrorResponseSchema = z.object({
   type: z.literal("error"),
   message: z.string(),
+  query: z.string().optional(),
 });
 
 export const YtSearchResponseSchema = z.discriminatedUnion("type", [

@@ -36,7 +36,8 @@ function assertSafeRoomId(roomId: string): void {
 }
 
 function assertSafeFileName(fileName: string): void {
-  if (!fileName || fileName.includes("/") || fileName.includes("\\") || fileName.includes("..")) {
+  const baseName = path.basename(fileName);
+  if (!fileName || fileName !== baseName || fileName.includes("\\") || fileName === "." || fileName === "..") {
     throw new Error(`Invalid file name: ${fileName}`);
   }
 }
@@ -61,7 +62,10 @@ export function createLocalUploadUrls(roomId: string, fileName: string): { uploa
   };
 }
 
-export function parseLocalUploadPath(pathname: string, prefix: "/upload/local/" | "/uploads/"): LocalUploadParts | null {
+export function parseLocalUploadPath(
+  pathname: string,
+  prefix: "/upload/local/" | "/uploads/"
+): LocalUploadParts | null {
   if (!pathname.startsWith(prefix)) return null;
 
   const rest = pathname.slice(prefix.length);
@@ -133,8 +137,16 @@ export function generateHashedAudioFileName(originalName: string, hashInput: str
   const nameWithoutExt = originalName.replace(/\.[^/.]+$/, "").replace(/[/\\]/g, "-");
   const hash = createHash("sha256").update(hashInput).digest("hex").slice(0, 16);
 
-  let safeName = sanitize(nameWithoutExt, { replacement: "-" });
-  if (safeName.length > 180) safeName = safeName.slice(0, 180);
+  let safeName = sanitize(nameWithoutExt, { replacement: "-" })
+    .replace(/\.+/g, "-")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[. ]+$/g, "");
+  if (safeName.length > 180)
+    safeName = safeName
+      .slice(0, 180)
+      .trim()
+      .replace(/[. ]+$/g, "");
   if (!safeName) safeName = "audio";
 
   return `${safeName}${R2_AUDIO_FILE_NAME_DELIMITER}yt-${hash}.${extension}`;

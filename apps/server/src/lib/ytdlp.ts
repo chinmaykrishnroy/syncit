@@ -206,8 +206,13 @@ function getLikelyArtist(seed: YtTrackType): string {
     return channel;
   }
 
-  const titleParts = seed.title.split(/\s[-|]\s|\|/).map((part) => part.trim()).filter(Boolean);
-  const likelyArtistPart = titleParts.find((part) => /\b(feat|ft|singer|artist|arijit|shreya|atif|jubin|kk)\b/i.test(part));
+  const titleParts = seed.title
+    .split(/\s[-|]\s|\|/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const likelyArtistPart = titleParts.find((part) =>
+    /\b(feat|ft|singer|artist|arijit|shreya|atif|jubin|kk)\b/i.test(part)
+  );
   return likelyArtistPart ?? titleParts[1] ?? "";
 }
 
@@ -246,14 +251,25 @@ export async function isYtDlpAvailable(): Promise<boolean> {
 
 export async function ytDlpSearch(query: string, limit = YTDLP_SEARCH_LIMIT): Promise<YtTrackType[]> {
   const { stdout } = await runYtDlp(
-    [`ytsearch${limit}:${query}`, "--dump-json", "--flat-playlist", "--no-warnings", "--quiet"],
+    [
+      `ytsearch${limit}:${query}`,
+      "--dump-json",
+      "--flat-playlist",
+      "--skip-download",
+      "--ignore-errors",
+      "--socket-timeout",
+      "10",
+      "--no-warnings",
+      "--quiet",
+    ],
     YTDLP_SEARCH_TIMEOUT_MS
   );
 
-  return uniqueTracks(parseJsonLines(stdout).map(toYtTrack).filter((track): track is YtTrackType => !!track)).slice(
-    0,
-    limit
-  );
+  return uniqueTracks(
+    parseJsonLines(stdout)
+      .map(toYtTrack)
+      .filter((track): track is YtTrackType => !!track)
+  ).slice(0, limit);
 }
 
 export async function ytDlpSuggestions(seed: YtTrackType, limit = YTDLP_SUGGESTION_TARGET): Promise<YtTrackType[]> {
@@ -298,7 +314,9 @@ async function findDownloadedAudioFile(outputDir: string, expectedPath: string):
   }
 
   const files = await readdir(outputDir);
-  const audioFile = files.find((file) => [".flac", ".m4a", ".mp3", ".ogg", ".wav", ".webm"].includes(path.extname(file)));
+  const audioFile = files.find((file) =>
+    [".flac", ".m4a", ".mp3", ".ogg", ".wav", ".webm"].includes(path.extname(file))
+  );
   if (audioFile) return path.join(outputDir, audioFile);
 
   throw new Error("yt-dlp completed without producing an audio file");

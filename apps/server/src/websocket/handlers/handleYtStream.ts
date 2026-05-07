@@ -38,15 +38,42 @@ interface DownloadResult {
   source: AudioSourceType;
 }
 
-function sendStreamJobUpdate(room: RoomManager, roomId: string, server: BunServer): void {
+type StreamJobStatus = "started" | "ready" | "error";
+
+interface StreamJobDetails {
+  status?: StreamJobStatus;
+  message?: string;
+  trackTitle?: string;
+}
+
+function sendStreamJobUpdate(
+  room: RoomManager,
+  roomId: string,
+  server: BunServer,
+  details: StreamJobDetails = {}
+): void {
   sendBroadcast({
     server,
     roomId,
     message: {
       type: "STREAM_JOB_UPDATE",
       activeJobCount: room.getActiveStreamJobCount(),
+      ...details,
     },
   });
+}
+
+function getPublicYtErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : "";
+  if (/no audio|private|unavailable|copyright|sign in|age/i.test(message)) {
+    return "This YouTube result cannot be downloaded. Try another result.";
+  }
+
+  if (/timed out/i.test(message)) {
+    return "YouTube download timed out. Try again or choose another result.";
+  }
+
+  return "Could not download this YouTube track. Try another result.";
 }
 
 function sendAudioSources(room: RoomManager, roomId: string, server: BunServer): void {
@@ -141,7 +168,7 @@ async function downloadAndAddYtTrack({ room, roomId, server, track }: DownloadCo
 
   let downloadDir: string | null = null;
   room.addStreamJob(jobKey);
-  sendStreamJobUpdate(room, roomId, server);
+  sendStreamJobUpdate(room, roomId, server, { status: "started", trackTitle: track.title });
 
   try {
     downloadDir = await mkdtemp(path.join(tmpdir(), `beatsync-yt-${roomId}-`));
@@ -249,10 +276,17 @@ export const handleYtStream: HandlerFunction<ExtractWSRequestFrom["YT_STREAM"]> 
 
     autoplayDownloadedTrack({ room, server, audioUrl: result.audioUrl });
 
-    void ensureYtQueueAhead({ room, roomId, server, track: message.track, currentAudioUrl: result.audioUrl }).catch((error) => {
-      console.error("[yt-dlp] Suggestion prefetch failed:", error);
-    });
+    void ensureYtQueueAhead({ room, roomId, server, track: message.track, currentAudioUrl: result.audioUrl }).catch(
+      (error) => {
+        console.error("[yt-dlp] Suggestion prefetch failed:", error);
+      }
+    );
   } catch (error) {
     console.error("[yt-dlp] Stream failed:", error);
+    sendStreamJobUpdate(room, roomId, server, {
+      status: "error",
+      trackTitle: message.track.title,
+      message: getPublicYtErrorMessage(error),
+    });
   }
 };

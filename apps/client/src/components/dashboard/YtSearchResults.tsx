@@ -38,6 +38,7 @@ export function YtSearchResults({ className, onTrackSelect }: YtSearchResultsPro
       setTimeout(() => streamingTracksRef.current.delete(track.id), 3000);
 
       ytStreamTrack(track);
+      toast("Downloading YouTube audio", { description: track.title });
       onTrackSelect?.();
     } catch (error) {
       console.error("Failed to add YouTube track:", error);

@@ -17,6 +17,8 @@ interface SearchForm {
   query: string;
 }
 
+const MIN_YOUTUBE_QUERY_LENGTH = 2;
+
 export function InlineSearch() {
   const [showResults, setShowResults] = React.useState(false);
   const [isFocused, setIsFocused] = React.useState(false);
@@ -100,6 +102,14 @@ export function InlineSearch() {
 
       const trimmedQuery = query.trim();
       if (!trimmedQuery) return;
+      if (searchSource === "youtube" && trimmedQuery.length < MIN_YOUTUBE_QUERY_LENGTH) {
+        setSearchQuery(trimmedQuery);
+        setSearchResults(null);
+        setYtSearchResults(null);
+        setIsSearching(false);
+        setHasMoreResults(false);
+        return;
+      }
 
       setSearchOffset(0);
       setHasMoreResults(false);
@@ -142,12 +152,17 @@ export function InlineSearch() {
     ]
   );
 
-  const debouncedSearch = React.useMemo(() => debounce(350, (query: string) => dispatchSearch(query)), [dispatchSearch]);
+  const searchDelayMs = searchSource === "youtube" ? 650 : 250;
+  const debouncedSearch = React.useMemo(
+    () => debounce(searchDelayMs, (query: string) => dispatchSearch(query)),
+    [dispatchSearch, searchDelayMs]
+  );
 
   React.useEffect(() => {
-    if (!watchedQuery || watchedQuery.trim() === "") {
+    const trimmedQuery = watchedQuery?.trim() ?? "";
+    if (!trimmedQuery || (searchSource === "youtube" && trimmedQuery.length < MIN_YOUTUBE_QUERY_LENGTH)) {
       debouncedSearch.cancel();
-      setShowResults(false);
+      setShowResults(!!trimmedQuery && canMutate);
       setSearchResults(null);
       setYtSearchResults(null);
       setIsSearching(false);
@@ -160,7 +175,16 @@ export function InlineSearch() {
       setIsSearching(true);
     }
     debouncedSearch(watchedQuery);
-  }, [canMutate, watchedQuery, debouncedSearch, setHasMoreResults, setIsSearching, setSearchResults, setYtSearchResults]);
+  }, [
+    canMutate,
+    watchedQuery,
+    searchSource,
+    debouncedSearch,
+    setHasMoreResults,
+    setIsSearching,
+    setSearchResults,
+    setYtSearchResults,
+  ]);
 
   React.useEffect(() => {
     return () => debouncedSearch.cancel();
@@ -209,6 +233,15 @@ export function InlineSearch() {
   const handleCloseResults = () => {
     setShowResults(false);
     // Clear the timeout if it exists
+    if (blurTimeoutRef.current) {
+      clearTimeout(blurTimeoutRef.current);
+    }
+  };
+
+  const handleYtTrackSelection = () => {
+    setShowResults(false);
+    reset();
+
     if (blurTimeoutRef.current) {
       clearTimeout(blurTimeoutRef.current);
     }
@@ -404,7 +437,7 @@ export function InlineSearch() {
             >
               {isSearching || hasSearchState ? (
                 searchSource === "youtube" ? (
-                  <YtSearchResults className="p-2" onTrackSelect={handleTrackSelection} />
+                  <YtSearchResults className="p-2" onTrackSelect={handleYtTrackSelection} />
                 ) : (
                   <SearchResults className="p-2" onTrackSelect={handleTrackSelection} />
                 )
