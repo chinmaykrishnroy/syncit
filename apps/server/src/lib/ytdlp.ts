@@ -307,7 +307,7 @@ function scoreSuggestion(seed: TrackAnalysis, candidate: YtTrackType): number {
 
 export async function isYtDlpAvailable(): Promise<boolean> {
   try {
-    await runYtDlp(["--version"], 5_000);
+    await runYtDlp(["--version"], 15_000);
     return true;
   } catch {
     return false;

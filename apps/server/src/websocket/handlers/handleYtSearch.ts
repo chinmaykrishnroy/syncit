@@ -11,8 +11,14 @@ const searchCache = new Map<string, { expiresAt: number; tracks: YtTrackType[] }
 const inFlightSearches = new Map<string, Promise<YtTrackType[]>>();
 
 async function getYtDlpAvailability(): Promise<boolean> {
-  availabilityPromise ??= isYtDlpAvailable();
-  return await availabilityPromise;
+  availabilityPromise ??= isYtDlpAvailable().finally(() => {
+    availabilityPromise = null;
+  });
+  const isAvailable = await availabilityPromise;
+  if (isAvailable) {
+    availabilityPromise = Promise.resolve(true);
+  }
+  return isAvailable;
 }
 
 function normalizeSearchQuery(query: string): string {
