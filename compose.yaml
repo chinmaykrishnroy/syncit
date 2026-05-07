@@ -15,20 +15,51 @@ services:
       - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
     restart: unless-stopped
 
+  # ── RecCore ML recommendation engine ──────────────────────
+  # Drop-in replacement for the old recommender. Same API on port 8090.
+  # Dashboard: http://localhost:8090/reccore/dashboard
   recommender:
     build:
-      context: ./services/recommender
+      context: ./services/reccore
+    depends_on:
+      reccore-db:
+        condition: service_healthy
+      reccore-redis:
+        condition: service_healthy
+    ports:
+      - "${RECCORE_HOST_PORT:-8090}:8090"
     environment:
       RECOMMENDER_HOST: 0.0.0.0
       RECOMMENDER_PORT: 8090
-      RECOMMENDER_DATA_DIR: /data/recommender
-      RECOMMENDER_MAX_TRACKS: "${RECOMMENDER_MAX_TRACKS:-5000}"
-      RECOMMENDER_MAX_TRANSITIONS_PER_TRACK: "${RECOMMENDER_MAX_TRANSITIONS_PER_TRACK:-150}"
-      RECOMMENDER_FEATURE_BUCKETS: "${RECOMMENDER_FEATURE_BUCKETS:-2048}"
+      RECCORE_PG_DSN: "postgresql://reccore:reccore@reccore-db:5432/reccore"
+      RECCORE_REDIS_URL: "redis://reccore-redis:6379"
+    restart: unless-stopped
+
+  reccore-db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: reccore
+      POSTGRES_PASSWORD: reccore
+      POSTGRES_DB: reccore
     volumes:
-      - type: bind
-        source: "${BEATSYNC_RECOMMENDER_PATH:-D:/Trash/beatsync/_recommender}"
-        target: /data/recommender
+      - reccore-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reccore"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  reccore-redis:
+    image: redis:7-alpine
+    command: redis-server --maxmemory 128mb --maxmemory-policy allkeys-lru
+    volumes:
+      - reccore-redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     restart: unless-stopped
 
   client:
@@ -96,3 +127,7 @@ services:
         source: "${BEATSYNC_UPLOAD_PATH:-D:/Trash/beatsync}"
         target: /data/uploads
     restart: unless-stopped
+
+volumes:
+  reccore-pgdata:
+  reccore-redisdata:

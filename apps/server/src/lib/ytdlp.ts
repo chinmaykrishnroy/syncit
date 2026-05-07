@@ -38,6 +38,30 @@ const DUPLICATE_TITLE_WORDS = new Set([
   "visualizer",
 ]);
 
+const VARIANT_TITLE_WORDS = new Set([
+  "slowed",
+  "reverb",
+  "reverbed",
+  "lofi",
+  "remix",
+  "remixed",
+  "mashup",
+  "8d",
+  "16d",
+  "bass",
+  "boosted",
+  "sped",
+  "nightcore",
+  "daycore",
+  "acoustic",
+  "unplugged",
+  "instrumental",
+  "cover",
+  "reprise",
+  "extended",
+  "pitched",
+]);
+
 const NON_MUSIC_TITLE_WORDS = new Set(["episode", "film", "movie", "scene", "shorts", "trailer"]);
 
 interface TrackAnalysis {
@@ -256,6 +280,10 @@ function analyzeTrack(track: YtTrackType): TrackAnalysis {
   return { artist, title, artistWords, titleWords };
 }
 
+function stripVariantWords(words: string[]): string[] {
+  return words.filter((w) => !VARIANT_TITLE_WORDS.has(w));
+}
+
 function isNearDuplicate(seed: YtTrackType, candidate: YtTrackType): boolean {
   if (seed.id === candidate.id || seed.url === candidate.url) return true;
 
@@ -263,21 +291,26 @@ function isNearDuplicate(seed: YtTrackType, candidate: YtTrackType): boolean {
   const candidatePrimary = normalizeWords(getPrimaryTitle(candidate.title));
   if (seedPrimary.length === 0 || candidatePrimary.length === 0) return false;
 
-  const seedPhrase = seedPrimary.join(" ");
-  const candidatePhrase = candidatePrimary.join(" ");
+  // Strip variant words (slowed, reverb, etc.) before comparing core titles.
+  // "ABCD Slowed" and "ABCD Reverbed" both reduce to "ABCD" → duplicate.
+  const seedCore = stripVariantWords(seedPrimary);
+  const candidateCore = stripVariantWords(candidatePrimary);
+
+  const seedPhrase = (seedCore.length > 0 ? seedCore : seedPrimary).join(" ");
+  const candidatePhrase = (candidateCore.length > 0 ? candidateCore : candidatePrimary).join(" ");
   if (seedPhrase.length > 4 && (candidatePhrase.includes(seedPhrase) || seedPhrase.includes(candidatePhrase))) {
     return true;
   }
 
-  const seedSet = new Set(seedPrimary);
-  const candidateSet = new Set(candidatePrimary);
+  const seedSet = new Set(seedCore.length > 0 ? seedCore : seedPrimary);
+  const candidateSet = new Set(candidateCore.length > 0 ? candidateCore : candidatePrimary);
   let overlap = 0;
   for (const word of candidateSet) {
     if (seedSet.has(word)) overlap++;
   }
 
   const overlapRatio = overlap / Math.min(seedSet.size, candidateSet.size);
-  return overlapRatio >= 0.75;
+  return overlapRatio >= 0.65;
 }
 
 function wordOverlapScore(a: string[], b: string[]): number {
@@ -344,11 +377,15 @@ export async function ytDlpSuggestions(seed: YtTrackType, limit = YTDLP_SUGGESTI
   const primaryTitle = analysis.title;
   const artist = getLikelyArtist(seed);
   const queries = [
-    artist && primaryTitle ? `${artist} ${primaryTitle} radio` : "",
-    artist ? `${artist} top songs` : "",
-    artist ? `${artist} official audio` : "",
-    artist ? `${artist} hits playlist` : "",
-    primaryTitle ? `${primaryTitle} similar songs` : "",
+    // Discovery queries — find genuinely different songs, not variants
+    artist ? `${artist} best songs` : "",
+    artist ? `${artist} top tracks playlist` : "",
+    artist && primaryTitle ? `songs like ${primaryTitle} by ${artist}` : "",
+    artist ? `artists similar to ${artist} songs` : "",
+    primaryTitle ? `songs similar to ${primaryTitle}` : "",
+    // Genre discovery — broader exploration
+    artist ? `${artist} genre mix playlist` : "",
+    primaryTitle ? `${primaryTitle} radio mix` : "",
   ].filter(Boolean);
 
   const tracks: YtTrackType[] = [];

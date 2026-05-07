@@ -1,6 +1,9 @@
 :8080 {
 	encode zstd gzip
 
+	@reccore path /reccore /reccore/*
+	reverse_proxy @reccore recommender:8090
+
 	@api path /ws /audio/* /upload/* /uploads/* /stats /default /active-rooms /discover
 	reverse_proxy @api server:8080
 

@@ -59,10 +59,12 @@ export function InlineSearch() {
   // Add keyboard shortcuts for ⌘K to toggle focus and ESC to dismiss
   React.useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // ESC key to dismiss search results
+      // ESC key to dismiss search results and clear input
       if (e.key === "Escape") {
         if (showResults) {
           e.preventDefault();
+          setShowResults(false);
+          reset();
           (document.activeElement as HTMLElement)?.blur();
         }
         return;
@@ -89,7 +91,7 @@ export function InlineSearch() {
 
     document.addEventListener("keydown", handleKeyDown);
     return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [setFocus, isFocused, canMutate, showResults]);
+  }, [setFocus, isFocused, canMutate, showResults, reset]);
 
   const dispatchSearch = React.useCallback(
     (query: string) => {
@@ -152,7 +154,7 @@ export function InlineSearch() {
     ]
   );
 
-  const searchDelayMs = searchSource === "youtube" ? 650 : 250;
+  const searchDelayMs = searchSource === "youtube" ? 400 : 250;
   const debouncedSearch = React.useMemo(
     () => debounce(searchDelayMs, (query: string) => dispatchSearch(query)),
     [dispatchSearch, searchDelayMs]
@@ -172,7 +174,6 @@ export function InlineSearch() {
 
     if (canMutate) {
       setShowResults(true);
-      setIsSearching(true);
     }
     debouncedSearch(watchedQuery);
   }, [
@@ -212,6 +213,12 @@ export function InlineSearch() {
   const handleFocus = () => {
     if (!canMutate) return;
     setIsFocused(true);
+
+    // Re-show results dropdown if we have a query and cached results
+    const trimmed = watchedQuery?.trim() ?? "";
+    if (trimmed) {
+      setShowResults(true);
+    }
   };
 
   const handleBlur = (e: React.FocusEvent<HTMLDivElement>) => {
@@ -347,7 +354,27 @@ export function InlineSearch() {
                 : "bg-neutral-800/50 text-neutral-500 placeholder:text-neutral-600 cursor-not-allowed"
             )}
           />
-          <div className="absolute right-1 top-1/2 transform -translate-y-1/2 pointer-events-none w-12 flex items-center justify-center">
+          <div className="absolute right-1 top-1/2 transform -translate-y-1/2 flex items-center gap-1 justify-center">
+            {/* Clear button */}
+            {watchedQuery && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  reset();
+                  setShowResults(false);
+                  setSearchResults(null);
+                  setYtSearchResults(null);
+                  setIsSearching(false);
+                  setHasMoreResults(false);
+                  setFocus("query");
+                }}
+                className="p-1 rounded-md text-neutral-400 hover:text-white hover:bg-white/10 transition-colors"
+                tabIndex={-1}
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
             <AnimatePresence mode="wait">
               {showCheckmark ? (
                 <motion.div
@@ -371,7 +398,7 @@ export function InlineSearch() {
                 >
                   <kbd
                     className={cn(
-                      "inline-flex h-6 items-center gap-0.5 rounded border border-neutral-600/50 bg-neutral-700/50 px-2 font-mono text-xs font-medium transition-colors duration-200",
+                      "inline-flex h-6 items-center gap-0.5 rounded border border-neutral-600/50 bg-neutral-700/50 px-2 font-mono text-xs font-medium transition-colors duration-200 pointer-events-none",
                       canMutate ? "text-neutral-400" : "text-neutral-600 opacity-50"
                     )}
                   >
