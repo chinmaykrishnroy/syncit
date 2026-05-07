@@ -1,6 +1,6 @@
 import type { ExtractWSRequestFrom } from "@beatsync/shared";
 import { IS_DEMO_MODE } from "@/demo";
-import { recordPlaybackEvent } from "@/lib/recommenderClient";
+import { recordPlaybackTransition } from "@/lib/playbackAnalytics";
 import { IS_YTDLP_ENABLED } from "@/lib/ytdlp";
 import { requireCanMutate } from "@/websocket/middlewares";
 import type { HandlerFunction } from "@/websocket/types";
@@ -8,6 +8,17 @@ import { ensureYtQueueAhead } from "./handleYtStream";
 
 export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, message, server }) => {
   const { room } = requireCanMutate(ws);
+  const source = room.getAudioSources().find((audioSource) => audioSource.url === message.audioSource);
+
+  if (source) {
+    recordPlaybackTransition({
+      room,
+      roomId: ws.data.roomId,
+      clientId: ws.data.clientId,
+      nextSource: source,
+      isAutoplay: !!message.isAutoplay,
+    });
+  }
 
   if (message.isAutoplay) {
     // Autoplay: next track is already preloaded on all clients (via preloadNextAudioSource).
@@ -22,11 +33,6 @@ export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, 
     room.initiateAudioSourceLoad(message, ws.data.clientId, server);
   }
 
-  const source = room.getAudioSources().find((audioSource) => audioSource.url === message.audioSource);
-  if (source) {
-    recordPlaybackEvent({ roomId: ws.data.roomId, source, isAutoplay: !!message.isAutoplay });
-  }
-
   if (IS_YTDLP_ENABLED) {
     if (source?.provider === "youtube" && source.externalId && source.externalUrl) {
       void ensureYtQueueAhead({
@@ -34,6 +40,7 @@ export const handlePlay: HandlerFunction<ExtractWSRequestFrom["PLAY"]> = ({ ws, 
         roomId: ws.data.roomId,
         server,
         currentAudioUrl: source.url,
+        clientId: ws.data.clientId,
         track: {
           id: source.externalId,
           title: source.title ?? "YouTube audio",

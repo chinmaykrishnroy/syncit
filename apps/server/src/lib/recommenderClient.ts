@@ -1,4 +1,5 @@
 import type { AudioSourceType, YtTrackType } from "@beatsync/shared";
+import type { ClientDataType } from "@beatsync/shared";
 
 const RECOMMENDER_URL = process.env.RECOMMENDER_URL?.trim() ?? "";
 const RECOMMENDER_TIMEOUT_MS = readNumberEnv("RECOMMENDER_TIMEOUT_MS", 2500, 500, 15000);
@@ -32,19 +33,79 @@ async function postJson<T>(path: string, body: unknown): Promise<T> {
   }
 }
 
+interface RecommenderContext {
+  roomId: string;
+  source: AudioSourceType;
+  client?: ClientDataType;
+}
+
+function getLocation(client?: ClientDataType): ClientDataType["location"] | undefined {
+  return client?.location;
+}
+
 export function recordPlaybackEvent({
   roomId,
   source,
+  client,
   isAutoplay = false,
+  startedAtMs,
 }: {
   roomId: string;
   source: AudioSourceType;
+  client?: ClientDataType;
   isAutoplay?: boolean;
+  startedAtMs?: number;
 }): void {
   if (!HAS_RECOMMENDER) return;
 
-  void postJson("/events/play", { roomId, source, isAutoplay }).catch((error) => {
+  void postJson("/events/play", {
+    roomId,
+    source,
+    isAutoplay,
+    startedAtMs,
+    location: getLocation(client),
+  }).catch((error) => {
     console.warn("[recommender] Failed to record playback event:", error);
+  });
+}
+
+export function recordSkipEvent({
+  roomId,
+  source,
+  client,
+  playedMs,
+  durationMs,
+}: RecommenderContext & { playedMs: number; durationMs?: number }): void {
+  if (!HAS_RECOMMENDER) return;
+
+  void postJson("/events/skip", {
+    roomId,
+    source,
+    playedMs,
+    durationMs,
+    location: getLocation(client),
+  }).catch((error) => {
+    console.warn("[recommender] Failed to record skip event:", error);
+  });
+}
+
+export function recordCompleteEvent({
+  roomId,
+  source,
+  client,
+  playedMs,
+  durationMs,
+}: RecommenderContext & { playedMs: number; durationMs?: number }): void {
+  if (!HAS_RECOMMENDER) return;
+
+  void postJson("/events/complete", {
+    roomId,
+    source,
+    playedMs,
+    durationMs,
+    location: getLocation(client),
+  }).catch((error) => {
+    console.warn("[recommender] Failed to record completion event:", error);
   });
 }
 
@@ -81,10 +142,12 @@ export async function rankYtRecommendations({
   seed,
   candidates,
   limit,
+  client,
 }: {
   seed: AudioSourceType;
   candidates: YtTrackType[];
   limit: number;
+  client?: ClientDataType;
 }): Promise<YtTrackType[]> {
   if (!HAS_RECOMMENDER || candidates.length <= 1) return candidates.slice(0, limit);
 
@@ -94,6 +157,7 @@ export async function rankYtRecommendations({
       candidates: candidates.map(toYtCandidateSource),
       provider: "youtube",
       limit,
+      location: getLocation(client),
     });
 
     const ranked = (response.recommendations ?? []).map(toYtTrack).filter((track): track is YtTrackType => !!track);

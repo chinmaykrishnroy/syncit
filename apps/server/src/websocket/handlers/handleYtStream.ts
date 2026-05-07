@@ -6,7 +6,8 @@ import {
   HAS_LOCAL_UPLOAD_STORAGE,
   saveLocalFile,
 } from "@/lib/localUpload";
-import { rankYtRecommendations, recordPlaybackEvent } from "@/lib/recommenderClient";
+import { recordPlaybackTransition } from "@/lib/playbackAnalytics";
+import { rankYtRecommendations } from "@/lib/recommenderClient";
 import { uploadFile, validateR2Config } from "@/lib/r2";
 import {
   IS_YTDLP_ENABLED,
@@ -207,9 +208,10 @@ export async function ensureYtQueueAhead({
   roomId,
   server,
   track,
+  clientId,
   currentAudioUrl,
   target = YTDLP_SUGGESTION_TARGET,
-}: DownloadContext & { currentAudioUrl: string; target?: number }): Promise<void> {
+}: DownloadContext & { clientId?: string; currentAudioUrl: string; target?: number }): Promise<void> {
   if (!IS_YTDLP_PREFETCH_ENABLED || YTDLP_SUGGESTION_TARGET <= 0 || YTDLP_MAX_PREFETCH <= 0) return;
 
   const sources = room.getAudioSources();
@@ -229,6 +231,7 @@ export async function ensureYtQueueAhead({
     seed: seedSource,
     candidates,
     limit: Math.min(25, missing + 10),
+    client: clientId ? room.getClient(clientId) : undefined,
   });
   let queued = 0;
 
@@ -282,14 +285,24 @@ export const handleYtStream: HandlerFunction<ExtractWSRequestFrom["YT_STREAM"]> 
     const result = await downloadAndAddYtTrack({ room, roomId, server, track: message.track });
     if (!result) return;
 
-    recordPlaybackEvent({ roomId, source: result.source });
+    recordPlaybackTransition({
+      room,
+      roomId,
+      clientId: ws.data.clientId,
+      nextSource: result.source,
+    });
     autoplayDownloadedTrack({ room, server, audioUrl: result.audioUrl });
 
-    void ensureYtQueueAhead({ room, roomId, server, track: message.track, currentAudioUrl: result.audioUrl }).catch(
-      (error) => {
-        console.error("[yt-dlp] Suggestion prefetch failed:", error);
-      }
-    );
+    void ensureYtQueueAhead({
+      room,
+      roomId,
+      server,
+      track: message.track,
+      clientId: ws.data.clientId,
+      currentAudioUrl: result.audioUrl,
+    }).catch((error) => {
+      console.error("[yt-dlp] Suggestion prefetch failed:", error);
+    });
   } catch (error) {
     console.error("[yt-dlp] Stream failed:", error);
     sendStreamJobUpdate(room, roomId, server, {
