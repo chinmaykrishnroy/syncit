@@ -55,6 +55,7 @@ interface AudioPlayerState {
 
 type VolumeControlScope = "local" | "global";
 type SearchSource = "library" | "youtube";
+type PlaybackQueueGroup = "library" | "youtube";
 
 interface PreScheduledNext {
   sourceNode: AudioBufferSourceNode;
@@ -379,6 +380,12 @@ const getWaitTimeSeconds = (state: GlobalState, targetServerTime: number) => {
 
 const resolveAudioUrl = (url: string): string => (url.startsWith("/") ? `${getApiUrl()}${url}` : url);
 
+const isYouTubeAudioSource = (source: AudioSourceType): boolean =>
+  source.provider === "youtube" || source.url.includes("___yt-");
+
+const getPlaybackQueueGroup = (source: AudioSourceType): PlaybackQueueGroup =>
+  isYouTubeAudioSource(source) ? "youtube" : "library";
+
 const downloadBufferFromURL = async (data: { url: string; onProgress?: (loaded: number, total: number) => void }) => {
   const response = await fetch(resolveAudioUrl(data.url));
   const contentLength = Number(response.headers.get("content-length") ?? 0);
@@ -552,8 +559,8 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
           (as) => as.source.url === postLoadState.selectedAudioUrl
         );
         if (currentIdx >= 0) {
-          const nextIdx = (currentIdx + 1) % postLoadState.audioSources.length;
-          if (postLoadState.audioSources[nextIdx]?.source.url === url) {
+          const nextSourceState = getAdjacentPlaybackSource(postLoadState, postLoadState.selectedAudioUrl, 1);
+          if (nextSourceState?.source.url === url) {
             preScheduleNextTrack(
               postLoadState.selectedAudioUrl,
               postLoadState.playbackStartTime,
@@ -586,6 +593,38 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
     }
   };
 
+  const getPlaybackGroupSources = (state: GlobalState, currentUrl: string): AudioSourceState[] => {
+    const currentSource = state.audioSources.find((as) => as.source.url === currentUrl);
+    if (!currentSource) return state.audioSources;
+
+    const currentGroup = getPlaybackQueueGroup(currentSource.source);
+    return state.audioSources.filter((as) => getPlaybackQueueGroup(as.source) === currentGroup);
+  };
+
+  const getAdjacentPlaybackSource = (
+    state: GlobalState,
+    currentUrl: string,
+    direction: 1 | -1,
+    options: { shuffle?: boolean } = {}
+  ): AudioSourceState | null => {
+    const groupSources = getPlaybackGroupSources(state, currentUrl);
+    if (groupSources.length <= 1) return null;
+
+    const currentIndex = groupSources.findIndex((as) => as.source.url === currentUrl);
+    if (currentIndex < 0) return null;
+
+    if (options.shuffle) {
+      let nextIndex = currentIndex;
+      while (nextIndex === currentIndex) {
+        nextIndex = Math.floor(Math.random() * groupSources.length);
+      }
+      return groupSources[nextIndex] ?? null;
+    }
+
+    const nextIndex = (currentIndex + direction + groupSources.length) % groupSources.length;
+    return groupSources[nextIndex] ?? null;
+  };
+
   const deferScheduledPlayUntilLoaded = (url: string, status: "idle" | "loading") => {
     const state = get();
     if (state.isPlaying) {
@@ -603,12 +642,8 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
 
   const preloadNextAudioSource = (url: string) => {
     const state = get();
-    if (state.audioSources.length <= 1) return;
 
-    const currentIndex = state.audioSources.findIndex((as) => as.source.url === url);
-    if (currentIndex < 0) return;
-
-    const nextSourceState = state.audioSources[(currentIndex + 1) % state.audioSources.length];
+    const nextSourceState = getAdjacentPlaybackSource(state, url, 1);
     if (nextSourceState?.status === "idle") {
       void loadAudioSource(nextSourceState.source.url);
     }
@@ -629,16 +664,16 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
 
   // Pre-schedule the next track on the Web Audio timeline for gapless transition.
   // This schedules nextNode.start() at the exact sample when the current track ends.
-  const preScheduleNextTrack = (currentUrl: string, currentStartTime: number, currentDuration: number, currentOffset: number) => {
+  const preScheduleNextTrack = (
+    currentUrl: string,
+    currentStartTime: number,
+    currentDuration: number,
+    currentOffset: number
+  ) => {
     const state = get();
-    if (state.audioSources.length <= 1) return;
     if (state.isShuffled) return; // Can't predict next track in shuffle mode
 
-    const currentIndex = state.audioSources.findIndex((as) => as.source.url === currentUrl);
-    if (currentIndex < 0) return;
-
-    const nextIndex = (currentIndex + 1) % state.audioSources.length;
-    const nextSource = state.audioSources[nextIndex];
+    const nextSource = getAdjacentPlaybackSource(state, currentUrl, 1);
     if (!nextSource || nextSource.status !== "loaded" || !nextSource.buffer) return;
 
     // Cancel any existing pre-scheduled track
@@ -1509,24 +1544,11 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
     skipToNextTrack: (isAutoplay = false) => {
       // Accept optional isAutoplay flag
       const state = get();
-      const { audioSources: audioSources, selectedAudioUrl: selectedAudioId, isShuffled } = state;
-      if (audioSources.length <= 1) return; // Can't skip if only one track
+      const { selectedAudioUrl: selectedAudioId, isShuffled } = state;
+      const nextSource = getAdjacentPlaybackSource(state, selectedAudioId, 1, { shuffle: isShuffled });
+      if (!nextSource) return;
 
-      const currentIndex = state.findAudioIndexByUrl(selectedAudioId);
-      if (currentIndex === null) return;
-
-      let nextIndex: number;
-      if (isShuffled) {
-        // Shuffle logic: pick a random index DIFFERENT from the current one
-        do {
-          nextIndex = Math.floor(Math.random() * audioSources.length);
-        } while (nextIndex === currentIndex);
-      } else {
-        // Normal sequential logic
-        nextIndex = (currentIndex + 1) % audioSources.length;
-      }
-
-      const nextAudioId = audioSources[nextIndex].source.url;
+      const nextAudioId = nextSource.source.url;
       // setSelectedAudioId stops any current playback and sets isPlaying to false.
       // It returns true if playback was active *before* this function was called.
       const wasPlayingBeforeSkip = state.changeAudioSource(nextAudioId);
@@ -1547,16 +1569,11 @@ export const useGlobalStore = create<GlobalState>((set, get) => {
 
     skipToPreviousTrack: () => {
       const state = get();
-      const { audioSources, selectedAudioUrl: selectedAudioId /* isShuffled */ } = state; // Note: isShuffled is NOT used here currently
-      if (audioSources.length === 0) return;
+      const { selectedAudioUrl: selectedAudioId } = state;
+      const prevSource = getAdjacentPlaybackSource(state, selectedAudioId, -1);
+      if (!prevSource) return;
 
-      const currentIndex = state.findAudioIndexByUrl(selectedAudioId);
-      if (currentIndex === null) return;
-
-      // Previous track always goes to the actual previous in the list, even if shuffled
-      // This is a common behavior, but could be changed if needed.
-      const prevIndex = (currentIndex - 1 + audioSources.length) % audioSources.length;
-      const prevAudioId = audioSources[prevIndex].source.url;
+      const prevAudioId = prevSource.source.url;
 
       // setSelectedAudioId stops any current playback and sets isPlaying to false.
       // It returns true if playback was active *before* this function was called.
